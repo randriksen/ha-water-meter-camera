@@ -16,7 +16,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 MIN_INTERVAL = 0.1  # seconds between pictures
 ASK_EVERY = 0.25  # seconds between pictures from cameras that are asked for one at a time
-MAX_BUFFER = 8_000_000
+MAX_BUFFER = 4_000_000  # bytes in one picture
 TROUBLE = (aiohttp.ClientError, TimeoutError, HomeAssistantError, LookupError)
 
 
@@ -50,19 +50,29 @@ async def _video(hass: HomeAssistant, options: dict) -> AsyncGenerator[bytes]:
     session = async_get_clientsession(hass, verify_ssl=options.get("verify_ssl", True))
     timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=20)
     last = 0.0
-    async with session.get(options["mjpeg_url"], headers=headers, timeout=timeout) as answer:
+    async with session.get(options["mjpeg_url"], headers=headers, timeout=timeout, allow_redirects=False) as answer:
         answer.raise_for_status()
-        data = b""
+        if answer.status != 200:  # the camera does not get to send us, and its password, somewhere else
+            raise aiohttp.ClientError("no video")
+        data, looked = bytearray(), 0  # looked: how far the end of the picture has been searched for
         async for chunk in answer.content.iter_any():
             data += chunk
             while True:
-                a = data.find(b"\xff\xd8")
-                b = data.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                if looked == 0:
+                    a = data.find(b"\xff\xd8")
+                    if a < 0:
+                        del data[:-1]
+                        break
+                    del data[:a]
+                    looked = 2
+                b = data.find(b"\xff\xd9", looked)
                 if b < 0:
+                    looked = max(2, len(data) - 1)
                     break
-                jpeg, data = data[a : b + 2], data[b + 2 :]
+                jpeg, looked = bytes(data[: b + 2]), 0
+                del data[: b + 2]
                 if (now := time.monotonic()) - last >= MIN_INTERVAL:
                     last = now
                     yield jpeg
             if len(data) > MAX_BUFFER:
-                data = b""
+                data, looked = bytearray(), 0

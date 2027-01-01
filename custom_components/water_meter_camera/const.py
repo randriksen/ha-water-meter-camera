@@ -5,6 +5,7 @@ CONF_CAMERA = "camera"
 CONF_LITRES = "litres_per_turn"
 CONF_MODEL = "model"
 CONF_READING = "reading"
+CONF_WHEELS = "wheels"
 
 CONF_LOG = "log_uses"
 CONF_PLACES = "places"

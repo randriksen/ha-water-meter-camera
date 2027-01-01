@@ -12,14 +12,19 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .appliances import Appliance
-from .const import CONF_APPLIANCES, CONF_CAMERA, CONF_FORGET, CONF_LITRES, CONF_LOG, CONF_MODEL, CONF_PLACES, CONF_READING, DOMAIN
+from .const import CONF_APPLIANCES, CONF_CAMERA, CONF_FORGET, CONF_LITRES, CONF_LOG, CONF_MODEL, CONF_PLACES, CONF_READING, CONF_WHEELS, DOMAIN
 from .counter import STILL, Counter
+from .leaks import Leaks
 from .reader import CLEAR, Reader
+from .reading import Reading, last_place
 from .source import TROUBLE, pictures
 from .uses import Uses
+from .wheels import Wheels
 
 _LOGGER = logging.getLogger(__name__)
 LOST_AFTER = 30  # seconds without a clear pointer
+GAP = 10  # seconds without counting, after which water can have run unseen
+LOOK_EVERY = 2  # seconds between looks at the number wheels
 
 type MeterEntry = ConfigEntry[Meter]
 
@@ -31,7 +36,13 @@ class Meter:
         self.reader = Reader(entry.data[CONF_MODEL])
         self.counter = Counter()
         self.litres = 0.0
-        self.offset: float | None = None  # cubic metres on the meter when the count was zero
+        self.leaks = Leaks(self.per_turn)
+        self.reading_ = Reading()
+        self.wheels: Wheels | None = None
+        self.corrected: dict | None = None  # the last time the wheels showed that water had been missed
+        self._seen = 0.0  # when the pointer was last seen, on the wall clock
+        self._wheels_looked, self._fresh = 0.0, False
+        self._added = 0.0
         self.periods: dict[str, list] = {}  # day and month: which one, and the count when it began
         self.score = 0.0
         self.logging: bool = entry.options.get(CONF_LOG, False)
@@ -39,20 +50,29 @@ class Meter:
         self.appliances: list[Appliance] = []
         self._good = self._told = self._looked = 0.0
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self._wheel_store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.wheels")
         self._log_store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.uses")
         self._listeners: set[Callable[[], None]] = set()
         self._recorders: set[Callable[[bytes], None]] = set()
 
     async def load(self) -> None:
         if data := await self._store.async_load():
-            self.litres, self.offset, self.periods = data["litres"], data["offset"], data["periods"]
+            self.litres, self.periods = data["litres"], data["periods"]
+            self.reading_ = Reading(**data["reading"])
+            self._seen, self.corrected = data["seen"], data["corrected"]
             # a pointer that was learned again has a new zero, so the old angle means nothing
             same = data["model"] == self._model_id()
             self.counter = Counter(angle=data["angle"] if same else None)
             if same:
                 self.reader = Reader(self.entry.data[CONF_MODEL], data.get("moved"))
         elif (reading := self.entry.data.get(CONF_READING)) is not None:
-            self.offset = reading
+            self.reading_.typed(reading, 0.0, last_place(reading))
+        if wheels := self.entry.data.get(CONF_WHEELS):
+            known = await self._wheel_store.async_load() or {}
+            self.wheels = Wheels(wheels, known)
+            if known.get("found") != wheels["found"]:  # found a moment ago, so the number that was typed then counts
+                self.reading_.typed(int(wheels["number"]) / 10 ** wheels["decimals"], self.litres, 10.0 ** -wheels["decimals"])
+                self.wheels = Wheels(wheels, {"own": wheels["own"]})
         if self.logging:
             o = self.entry.options
             log = await self._log_store.async_load() or {}
@@ -65,19 +85,24 @@ class Meter:
         return [m["size"], m["center"], m["direction"]]
 
     def _data(self) -> dict:
-        return {"litres": self.litres, "offset": self.offset, "periods": self.periods, "angle": self.counter.state()["angle"], "model": self._model_id(), "moved": self.reader.moved}
+        return {"litres": self.litres, "reading": self.reading_.data(), "seen": self._seen, "corrected": self.corrected, "periods": self.periods, "angle": self.counter.state()["angle"], "model": self._model_id(), "moved": self.reader.moved}
 
     def _log_data(self) -> dict:
         return {"uses": self.uses.data(), "runs": {a.entity: a.runs.data() for a in self.appliances if a.runs}}
 
     async def save(self) -> None:
         await self._store.async_save(self._data())
+        if self.wheels:
+            await self._wheel_store.async_save(self._wheel_data())
         if self.logging:
             await self._log_store.async_save(self._log_data())
 
+    def _wheel_data(self) -> dict:
+        return {**self.wheels.data(), "found": self.entry.data[CONF_WHEELS]["found"]}
+
     @staticmethod
     async def remove(hass: HomeAssistant, entry_id: str) -> None:
-        for end in ("", ".uses"):
+        for end in ("", ".uses", ".wheels"):
             await Store(hass, 1, f"{DOMAIN}.{entry_id}{end}").async_remove()
 
     def _poll(self) -> None:
@@ -102,10 +127,12 @@ class Meter:
     @property
     def reading(self) -> float | None:
         """Cubic metres, as the meter itself shows."""
-        return None if self.offset is None else self.offset + self.litres / 1000
+        return self.reading_.value(self.litres)
 
     async def set_reading(self, m3: float) -> None:
-        self.offset = m3 - self.litres / 1000
+        self.reading_.typed(m3, self.litres, last_place(m3))
+        if self.wheels:
+            self.wheels.typed(m3)
         await self.save()
         self.tell()
 
@@ -145,19 +172,32 @@ class Meter:
         while True:
             await asyncio.sleep(5)
             self._poll()
+            self.look_for_leaks()
             self.tell()
             beat += 1
             if beat % 12 == 0 and (self.litres, self.reader.moved) != saved:
                 saved = (self.litres, self.reader.moved)
                 self._store.async_delay_save(self._data, 1)
 
+    def look_for_leaks(self) -> None:
+        if self.watching:
+            now = time.time()
+            self.leaks.add(now, self.litres - self._added, any(a.most(now) for a in self.appliances))
+
     def _count(self, angle: float) -> None:
-        now = time.monotonic()
+        now, wall = time.monotonic(), time.time()
+        if self._seen and wall - self._seen > GAP:
+            self.reading_.gap(wall - self._seen)
+            if self.wheels:
+                self.wheels.broken()
+        self._seen = wall
         was = self.counter.turns
         self.counter.add(now, angle)
         self._good = now
         new = (self.counter.turns - was) * self.per_turn
         self.litres += new
+        if self._fresh:
+            self._check_wheels()
         if self.logging and self._use():
             self._log_store.async_delay_save(self._log_data, 5)
             self.tell()
@@ -171,7 +211,7 @@ class Meter:
         now = time.time()
         on = {a.name: most for a in self.appliances if (most := a.most(now))}
         own = {a.name: a.litres for a in self.appliances if a.how == "water"}
-        if not self.uses.add(now, self.litres, on, own):
+        if not self.uses.add(now, self.litres - self._added, on, own):
             return False
         use = self.uses.finished
         for a in self.appliances:
@@ -184,7 +224,28 @@ class Meter:
         if (now := time.monotonic()) - self._looked >= 1:
             self._looked = now
             self.reader.follow()
+        if self.wheels and self.reading_.offset is not None and seen[1] >= CLEAR and now - self._wheels_looked >= LOOK_EVERY:
+            self._wheels_looked, self._fresh = now, True
+            self.wheels.look(self.reader.picture, self.reader.moved)
         return seen
+
+    def _check_wheels(self) -> None:
+        """Compare the count with the number wheels, and add water that ran while nobody was counting."""
+        self._fresh = False
+        new = self.wheels.check(self.litres, self.reading_.most(self.litres, self.wheels.step))
+        if new is None:
+            return
+        number, turned = new
+        m3 = number * self.wheels.step
+        ran = self.reading_.turned(m3, turned) if turned is not None else self.reading_.shows(m3, self.wheels.step, self.litres)
+        if ran > 0:
+            self.litres += ran
+            self._added += ran
+            self.corrected = {"corrected_at": dt_util.now().isoformat(timespec="seconds"), "corrected_litres": round(ran, 1)}
+            _LOGGER.info("The number wheels show that %.0f litres ran while the meter was not watched", ran)
+        self._store.async_delay_save(self._data, 1)
+        self._wheel_store.async_delay_save(self._wheel_data, 1)
+        self.tell()
 
     async def watch(self) -> None:
         wait, failed = 5, False

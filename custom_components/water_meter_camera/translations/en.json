@@ -20,7 +20,25 @@
         "title": "Is this the pointer?",
         "description": "![What was found]({picture})\n\nThe green ring should be around the fastest pointer, with the line pointing the same way as the pointer. It went round {turns} times and fits {score} %.",
         "data": {
-          "reading": "What the meter shows now (optional)",
+          "again": "Something else was found, try again"
+        }
+      },
+      "wheels": {
+        "title": "The number wheels",
+        "description": "Type every number on the wheels from left to right, also the zeros in front, such as 01234567. The wheels can then be read, so that water that runs while the camera or Home Assistant is off is added afterwards.\n\nLeave it empty to go on without.",
+        "data": {
+          "number": "What the number wheels show",
+          "decimals": "How many of them are decimals",
+          "skip": "Don't read the wheels, only use this number as a start"
+        },
+        "data_description": {
+          "decimals": "Often the red ones, or those after a comma. Leave out the ones you didn't type."
+        }
+      },
+      "wheels_found": {
+        "title": "Are these the wheels?",
+        "description": "![What was found]({picture})\n\nEach number should have a frame around it, upright and in the right order. {clear} of {all} wheels can be read, and have a green frame.",
+        "data": {
           "again": "Something else was found, try again"
         }
       }
@@ -30,10 +48,13 @@
       "nothing_moves": "Nothing turned in the picture. Is the water running, and can the camera see the pointer?",
       "too_slow": "The pointer went round less than twice. Open the tap more.",
       "too_fast": "The pointer turned too fast to follow. Open the tap less.",
-      "no_pointer": "No turning pointer could be seen clearly. Try a sharper picture, less reflection, or a steadier flow."
+      "no_pointer": "No turning pointer could be seen clearly. Try a sharper picture, less reflection, or a steadier flow.",
+      "no_wheels": "The numbers could not be found in the picture. Check what you typed. Glare, blur or a picture where the wheels are cut off also make them hard to read.",
+      "not_a_number": "Type 3 to 10 numbers without a comma, with fewer decimals than numbers."
     },
     "progress": {
-      "learn": "Watching the meter and looking for the pointer. Keep the water running until it has passed 60 %."
+      "learn": "Watching the meter and looking for the pointer. Keep the water running until it has passed 60 %.",
+      "find": "Looking for the number wheels. This can take a few minutes on a small computer."
     }
   },
   "options": {
@@ -41,6 +62,7 @@
       "init": {
         "menu_options": {
           "settings": "Settings",
+          "wheels": "Read the number wheels",
           "light": "Learn the pointer in another light",
           "again": "Learn the pointer again, after the camera has moved"
         }
@@ -75,6 +97,25 @@
       "names": {
         "title": "What are they?",
         "description": "Give each one a short name, such as Dishwasher. Each gets its own total."
+      },
+      "wheels": {
+        "title": "The number wheels",
+        "description": "Type every number on the wheels from left to right, also the zeros in front, such as 01234567. The wheels can then be read, so that water that runs while the camera or Home Assistant is off is added afterwards.\n\nLeave it empty to go on without.",
+        "data": {
+          "number": "What the number wheels show",
+          "decimals": "How many of them are decimals",
+          "skip": "Don't read the wheels, only use this number as a start"
+        },
+        "data_description": {
+          "decimals": "Often the red ones, or those after a comma. Leave out the ones you didn't type."
+        }
+      },
+      "wheels_found": {
+        "title": "Are these the wheels?",
+        "description": "![What was found]({picture})\n\nEach number should have a frame around it, upright and in the right order. {clear} of {all} wheels can be read, and have a green frame.",
+        "data": {
+          "again": "Something else was found, try again"
+        }
       }
     },
     "error": {
@@ -83,10 +124,13 @@
       "too_slow": "The pointer went round less than twice. Open the tap more.",
       "too_fast": "The pointer turned too fast to follow. Open the tap less.",
       "no_pointer": "No turning pointer could be seen clearly. Try a sharper picture, less reflection, or a steadier flow.",
-      "name_taken": "Two names are the same or too alike, or one is already used for something else."
+      "name_taken": "Two names are the same or too alike, or one is already used for something else.",
+      "no_wheels": "The numbers could not be found in the picture. Check what you typed. Glare, blur or a picture where the wheels are cut off also make them hard to read.",
+      "not_a_number": "Type 3 to 10 numbers without a comma, with fewer decimals than numbers."
     },
     "progress": {
-      "learn": "Watching the meter and looking for the pointer. Keep the water running until it has passed 60 %."
+      "learn": "Watching the meter and looking for the pointer. Keep the water running until it has passed 60 %.",
+      "find": "Looking for the number wheels. This can take a few minutes on a small computer."
     },
     "abort": {
       "not_running": "The water meter must be running first. Check the camera."
@@ -137,6 +181,9 @@
       },
       "seen": {
         "name": "Pointer seen"
+      },
+      "leak": {
+        "name": "Possible leak"
       }
     },
     "number": {

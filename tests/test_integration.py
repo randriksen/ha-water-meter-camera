@@ -72,7 +72,11 @@ async def learned(hass, tap, hass_client_no_auth):
         answer = await client.get(address)
         assert answer.status == 200 and (await answer.read()).startswith(b"\xff\xd8")
         assert (await client.get(address.split("?")[0])).status == 401
-        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"reading": 1234.5})
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+        assert flow["step_id"] == "wheels"
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"number": "12,5", "decimals": 1})
+        assert flow["errors"] == {"number": "not_a_number"}
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"number": "0012345", "decimals": 1, "skip": True})
         assert flow["type"] is FlowResultType.CREATE_ENTRY
         await hass.async_block_till_done()
         assert (await client.get(address)).status == 404
@@ -88,7 +92,7 @@ async def run(hass, entry, tap, seconds, flow):
         clock.monotonic = lambda: tap.now
         clock.time = lambda: 1_700_000_000 + tap.now
         for _ in range(int(seconds / 0.16)):
-            angle, m.score = m.reader.read(tap.tick(0.16))
+            angle, m.score = m._see(tap.tick(0.16))
             assert m.score > 0.8
             m._count(angle)
         m.tell()
@@ -117,6 +121,7 @@ async def test_counts_and_remembers(hass, learned, tap):
     assert float(value(hass, learned, "today").state) == pytest.approx(10, abs=0.1)
     assert float(value(hass, learned, "flow").state) == pytest.approx(10, abs=0.3)
     assert value(hass, learned, "running", "binary_sensor").state == "on"
+    assert value(hass, learned, "leak", "binary_sensor").state == "off"
     assert float(value(hass, learned, "meter").state) == pytest.approx(1234.51, abs=0.001)
     await hass.config_entries.async_reload(learned.entry_id)
     await hass.async_block_till_done()
@@ -222,3 +227,50 @@ async def test_any_appliance(hass, learned, tap):
     assert value(hass, learned, "last_use").state == "Softener"
     assert float(value(hass, learned, "use_softener").state) == pytest.approx(10, abs=0.2)
     assert value(hass, learned, "run_dishwasher").name.endswith("Dishwasher last run")
+
+
+async def test_wheels_catch_up_after_a_restart(hass, learned, tap, hass_client_no_auth):
+    tap.meter = FakeMeter(number="03851")
+    entry_data = {**learned.data, "model": {**learned.data["model"], "size": [640, 480], "center": [400, 300], "radii": [v * 2 for v in learned.data["model"]["radii"]]}}
+    tap.turns = 0.0
+    hass.config_entries.async_update_entry(learned, data=entry_data)
+    await hass.async_block_till_done()
+    await run(hass, learned, tap, 20, 10)
+
+    async def few(self):
+        return [tap.tick(0) for _ in range(6)]
+
+    with patch.object(config_flow.Options, "_few_pictures", few):
+        flow = await hass.config_entries.options.async_init(learned.entry_id)
+        flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "wheels"})
+        for number, step in (("97264", "wheels"), ("03851", "wheels_found")):
+            flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"number": number, "decimals": 0})
+            await hass.async_block_till_done()
+            flow = await hass.config_entries.options.async_configure(flow["flow_id"])
+            assert flow["step_id"] == step, flow
+        flow = await hass.config_entries.options.async_configure(flow["flow_id"], {})
+        assert flow["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert float(value(hass, learned, "meter").state) == pytest.approx(3851, abs=0.01)
+    await run(hass, learned, tap, 20, 0)
+    before = learned.runtime_data.litres
+    assert await hass.config_entries.async_unload(learned.entry_id)
+    tap.now += 48 * 3600
+    tap.turns += 7300
+    assert await hass.config_entries.async_setup(learned.entry_id)
+    await hass.async_block_till_done()
+    await run(hass, learned, tap, 20, 0)
+    m = value(hass, learned, "meter")
+    assert float(m.state) == pytest.approx(3858, abs=0.01) and m.attributes["wheels_show"] == 3858
+    assert 6000 <= m.attributes["corrected_litres"] <= 7300
+    assert learned.runtime_data.litres == pytest.approx(before + m.attributes["corrected_litres"], abs=0.5)
+
+
+async def test_possible_leak(hass, learned, tap):
+    await run(hass, learned, tap, 2, 5)
+    m = learned.runtime_data
+    for i in range(1600):
+        m.leaks.add(1_700_000_000 + i * 5, m.litres + i * 0.4)
+    await run(hass, learned, tap, 1, 5)
+    leak = value(hass, learned, "leak", "binary_sensor")
+    assert leak.state == "on" and leak.attributes["signs"] == ["runs_long"] and leak.attributes["litres_an_hour"] == pytest.approx(288, rel=0.02)

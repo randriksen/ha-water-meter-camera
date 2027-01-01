@@ -17,17 +17,20 @@ LOOKS = 4  # how many kinds of light a meter can be learned in
 GOOD = 0.9  # a pointer that fits worse than this is not trusted while learning
 TURNS = 2  # turns the pointer must make while it is being learned
 MAX_PICTURES = 300
+MAX_SIDE = 4096
+FORMATS = ("JPEG", "PNG", "WEBP")
 
 
 class LearnError(Exception):
     """The pointer could not be learned. The text is a key in translations/en.json."""
 
 
-def _open(jpeg: bytes) -> Image.Image | None:
+def open_picture(data: bytes, mode: str = "L") -> Image.Image | None:
+    """None for anything that is not a picture of a sensible size. What a camera sends can not be trusted."""
     try:
-        with Image.open(io.BytesIO(jpeg)) as im:
-            return im.convert("L")
-    except (OSError, ValueError, SyntaxError):
+        with Image.open(io.BytesIO(data), formats=FORMATS) as im:
+            return im.convert(mode) if 32 <= min(im.size) and max(im.size) <= MAX_SIDE else None
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
         return None
 
 
@@ -90,11 +93,11 @@ class Reader:
 
     def read(self, jpeg: bytes) -> tuple[float, float]:
         """Return (angle in degrees, growing when water runs, and a score 0-1)."""
-        im = _open(jpeg)
+        im = open_picture(jpeg)
         if im is None or im.size != self._size:
             self._picture, self._last = None, (0.0, 0.0)
             return self._last
-        self._picture = np.asarray(im, float)
+        self._picture = np.asarray(im)
         row = self._ring.read(self._picture)
         found = [_match(row - background, pointer) for background, pointer in self._looks]
         k = max(range(len(found)), key=lambda i: found[i][1])
@@ -105,6 +108,11 @@ class Reader:
             background += FOLLOW * (left - left.mean())  # sunlight, dust and a camera that warms up
         self._last = float(angle) * self._way % 360, float(score)
         return self._last
+
+    @property
+    def picture(self) -> np.ndarray | None:
+        """The newest picture, in grey."""
+        return self._picture
 
     def _fits(self, steps: list[tuple[int, int]]) -> np.ndarray:
         rows = [self._place(self.moved[0] + x * self._pixel, self.moved[1] + y * self._pixel).read(self._picture) for x, y in steps]
@@ -255,7 +263,7 @@ def _fit(pictures: np.ndarray, x: float, y: float, r: float, rough: bool) -> tup
 def _stack(jpegs: list[bytes], width: int | None = None, box=None) -> tuple[np.ndarray, tuple[int, int]]:
     out, size = [], None
     for jpeg in jpegs:
-        im = _open(jpeg)
+        im = open_picture(jpeg)
         if im is None:
             continue
         if size is None:
@@ -321,7 +329,7 @@ def learn(jpegs: list[bytes], progress: Callable[[float], None] = lambda _: None
 
 def _add(model: dict, jpegs: list[bytes]) -> dict:
     ring = _Ring(model["center"], np.arange(*model["radii"]), model["size"][::-1])
-    rows = [ring.read(np.asarray(im, float)) for j in jpegs if (im := _open(j)) is not None and im.size == tuple(model["size"])]
+    rows = [ring.read(np.asarray(im, float)) for j in jpegs if (im := open_picture(j)) is not None and im.size == tuple(model["size"])]
     if len(rows) < 40:
         raise LearnError("no_pictures")
     j = _judge(np.array(rows))
@@ -346,8 +354,8 @@ def learn_light(model: dict, jpegs: list[bytes]) -> tuple[dict, dict]:
 
 def picture(model: dict, jpeg: bytes) -> bytes:
     """The camera's picture with a ring around the pointer that was found."""
-    with Image.open(io.BytesIO(jpeg)) as im:
-        im = im.convert("RGB")
+    if (im := open_picture(jpeg, "RGB")) is None:
+        raise LearnError("no_pictures")
     angle = Reader(model).read(jpeg)[0] * model["direction"]
     (x, y), (_, r, _) = model["center"], model["radii"]
     r *= 1.25

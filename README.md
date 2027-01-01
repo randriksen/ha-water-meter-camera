@@ -55,11 +55,13 @@ Its infrared light is what makes the purple glow in the photo:
 4. Open a tap so that the pointer goes round once every 5 to 15 seconds, and
    press Submit. It watches for 40 seconds and then searches, which can take a
    minute or two on a small computer.
-5. Check that the green ring is around the right pointer. You can type in what the
-   meter shows now, so that Home Assistant shows the same number. This example is a
+5. Check that the green ring is around the right pointer. This example is a
    drawn meter:
 
    ![A drawn meter with a green ring around the pointer that was found](docs/found.jpg)
+6. Type what the number wheels show, with the zeros in front. It looks for them in
+   the picture and puts a green frame around each one it can read. This is
+   optional, and can also be done later. See [Time offline](#time-offline).
 
 Then fill a bucket with a known amount and compare. To see water in the Energy
 dashboard, add **Used** under **Settings > Dashboards > Energy > Water**.
@@ -71,23 +73,25 @@ dashboard, add **Used** under **Settings > Dashboards > Energy > Water**.
 | Used | Litres since it was set up. Never goes down. Use this in the Energy dashboard |
 | Flow | Litres a minute, right now |
 | Today, This month | Litres so far |
-| Meter | The same number as on the meter, once you have typed it into **Reading** |
+| Meter | The same number as on the meter, once you have typed it during the setup or into **Reading** |
 | Water running | On when water has run in the last minute |
+| Possible leak | On when the water shows signs of a [leak](#leaks) |
 | Pointer seen | Off when the camera or the light fails, so that water is not being counted |
 
 Two automations are worth having. The names of your entities may differ.
 
 ```yaml
-- alias: Water has been running for an hour
+- alias: Possible water leak
   triggers:
     - trigger: state
-      entity_id: binary_sensor.water_meter_water_running
+      entity_id: binary_sensor.water_meter_possible_leak
       to: "on"
-      for: "01:00:00"
   actions:
     - action: notify.notify
       data:
-        message: Check for an open tap, a running toilet or a leak.
+        message: >
+          Possible water leak, about
+          {{ state_attr('binary_sensor.water_meter_possible_leak', 'litres_an_hour') }} litres an hour.
 - alias: Water is not being counted
   triggers:
     - trigger: state
@@ -99,6 +103,47 @@ Two automations are worth having. The names of your entities may differ.
       data:
         message: The camera can't see the water meter.
 ```
+
+## Leaks
+
+**Possible leak** turns on when it sees one of these. The attribute `signs` tells
+which, and `litres_an_hour` about how much.
+
+| Sign | What it means | How long it takes |
+|---|---|---|
+| `never_still` | There has not been one hour without water in a whole day. A dripping tap, or a pipe | A day |
+| `runs_long` | Water has run without a break. An open tap, or a burst pipe | 2 hours |
+| `refills` | The same small amount again and again. Mostly a toilet that doesn't hold its water | 8 refills, often about an hour |
+
+- It only looks at the water, so it can be wrong in both directions. A machine or
+  garden watering without a [sensor](#appliances-and-other-things-with-a-sensor) can
+  look like a leak, and a small one can hide in a house where water runs all night.
+- The slowest leak it can see is about a tenth of a turn of the pointer an hour.
+- It starts over after a restart, so `never_still` needs a whole day after that.
+- **Don't trust it to stop water damage.** Use proper leak sensors for that.
+
+## Time offline
+
+The pointer can't tell how many times it went round while the camera or Home
+Assistant was off. The number wheels can. If they can be read, it compares them with
+its own count when it is back, and adds the water that was missed to **Used**,
+**Today** and **This month**.
+
+- **At first it is right to the last wheel it can read.** With whole cubic metres
+  only, it adds what must have run at the very least. The rest comes the next time
+  that wheel turns, and then it is right to within a few litres.
+- **It reads the wheels that it can.** Glare on some of them is fine, but the more of
+  the last ones it can read, the better.
+- **It learns how the numbers look on your meter.** A number it has not seen there yet
+  can be hard to tell from others. Then it adds the least it can be.
+- **It doesn't add more than can have run** in that time, 5 m³ an hour, so one
+  misread number after a short break does little harm.
+- All the missed water is added to the hour and day when it comes back, and it is not in
+  the log of uses. *Meter* shows when and how much, as `corrected_at` and
+  `corrected_litres`.
+
+Turn it on or off under **Configure > Read the number wheels**. Do this again if you
+have learned the pointer again after the camera was moved.
 
 ## What was the water used for?
 
@@ -154,8 +199,21 @@ kept for as long as you have set in the
   open. It remembers up to four.
 - **It counts too little at full flow:** the camera is too slow. The pointer must not
   move more than about half a turn between two pictures.
-- **Water that runs while the camera or Home Assistant is off** is lost, apart
-  from the last part of a turn. Correct the number with **Reading**.
+- **Water that runs while the camera or Home Assistant is off** is only added when
+  the [number wheels](#time-offline) can be read. Otherwise, correct the number with
+  **Reading**.
+
+## Security and privacy
+
+- It only talks to the camera you choose, and sends nothing anywhere else.
+- For an MJPEG camera it uses the address and password you gave Home Assistant. It
+  doesn't copy or log them. Old cameras often send the password unprotected, so
+  keep the camera on your own network and give it a password you use nowhere else.
+- Pictures are only used in memory. What it saves is how the pointer and the numbers
+  look, the count, and the log if you turn it on.
+
+Found a security problem? Please report it under **Security > Report a vulnerability**
+on GitHub, not as an issue.
 
 Bug reports are welcome. Please download the diagnostics from the integration's
 page and attach them. They hold no pictures, addresses or times. **Don't post a
@@ -169,7 +227,9 @@ counter. The search for the pointer came later. It was checked against a recordi
 from that meter and nine made-up ones, including light and dark pointers, glare and
 blur. Other real meters may show things nobody has thought of.
 
-It does not read the number wheels.
+The reading of the number wheels is newer still. On pictures from that meter it found
+and read all five wheels, but it has not seen a wheel turn there. Turning wheels and
+time offline have only been tested on made-up meters.
 
 ## Similar projects
 
@@ -182,7 +242,8 @@ It does not read the number wheels.
 
 ## Developing
 
-`reader.py`, `counter.py`, `uses.py` and `runs.py` hold the logic and know nothing
+`reader.py`, `wheels.py`, `reading.py`, `counter.py`, `leaks.py`,
+`uses.py` and `runs.py` hold the logic and know nothing
 about Home Assistant. The tests draw made-up meters, so they need no camera.
 
 ```
