@@ -5,7 +5,7 @@ warnings in Home Assistant. It follows the meter's fastest pointer in the video
 and counts every turn. Everything runs inside Home Assistant, with no cloud, no
 extra computer and no changes to the meter.
 
-![A made-up meter, with a green ring around the pointer that was found](docs/found.jpg)
+![The camera's view of a water meter, with a green ring and a mark that follow the turning pointer](docs/camera-view.gif)
 
 You don't measure or mark anything in the picture. You open a tap during the
 setup, and it finds the pointer by looking for what turns.
@@ -20,6 +20,11 @@ setup, and it finds the pointer by looking for what turns.
   MJPEG video works well.
 - **Steady light**, or a camera with infrared night vision.
 - Home Assistant 2026.10 or newer. Older ones have not been tried.
+
+This is the camera above, a D-Link DCS-932L looking straight down at the meter.
+Its infrared light is what makes the purple glow in the photo:
+
+<img src="docs/camera-mount.jpg" width="360" alt="A small network camera held just above a water meter, looking down at its dial">
 
 ## Install
 
@@ -51,7 +56,10 @@ setup, and it finds the pointer by looking for what turns.
    press Submit. It watches for 40 seconds and then searches, which can take a
    minute or two on a small computer.
 5. Check that the green ring is around the right pointer. You can type in what the
-   meter shows now, so that Home Assistant shows the same number.
+   meter shows now, so that Home Assistant shows the same number. This example is a
+   drawn meter:
+
+   ![A drawn meter with a green ring around the pointer that was found](docs/found.jpg)
 
 Then fill a bucket with a known amount and compare. To see water in the Energy
 dashboard, add **Used** under **Settings > Dashboards > Energy > Water**.
