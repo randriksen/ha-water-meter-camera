@@ -7,6 +7,8 @@ from statistics import median
 ON = 5.0  # watts
 PAUSE = 600  # seconds below ON that end a run, because machines pause between steps
 SHORTEST = 600
+WORKING = 60  # watts, a washing machine that only turns the clothes now and then after the last spin stays below this
+RESTING = 600  # seconds below WORKING after which water is not the run's. Long enough for a cold rinse in a dishwasher
 KEEP = 500
 
 
@@ -30,6 +32,10 @@ class Runs:
     def running(self, now: float) -> bool:
         return self._run is not None and now - self._run["end"] < PAUSE
 
+    def takes_water(self, now: float) -> bool:
+        """False in the slow turning that can end a wash."""
+        return self.running(now) and now - self._run["worked"] < RESTING
+
     def water(self, litres: float) -> None:
         """A fill that belongs to the run that is on."""
         if self._run:
@@ -43,8 +49,10 @@ class Runs:
         self._last = (now, watts or 0.0)
         if watts is not None and watts > ON:
             if self._run is None:
-                self._run = {"start": now, "wh": 0.0, "top": 0.0, "litres": 0.0, "fills": 0}
+                self._run = {"start": now, "wh": 0.0, "top": 0.0, "litres": 0.0, "fills": 0, "worked": now}
             self._run.update(end=now, top=max(self._run["top"], watts))
+            if watts >= WORKING:
+                self._run["worked"] = now
         elif self._run and now - self._run["end"] >= PAUSE:
             run, self._run = self._run, None
             if run["end"] - run["start"] < SHORTEST:

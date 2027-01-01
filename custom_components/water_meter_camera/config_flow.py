@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 import logging
+import re
 import time
 
 from aiohttp import web
@@ -31,7 +32,7 @@ from .const import (
     LEARN_SECONDS,
 )
 from .reader import MAX_PICTURES, LearnError, learn, learn_light, picture
-from .reading import last_place
+from .reading import last_place, number_typed
 from .source import TROUBLE, pictures
 from .uses import FIXED
 from .wheels import find, outline
@@ -136,9 +137,10 @@ class _Learns:
         self._error = None
         if user_input is not None:
             number, decimals = "".join(user_input.get("number", "").split()), int(user_input["decimals"])
-            if not number or user_input.get("skip"):
-                return self._done(int(number) / 10**decimals if number.isdecimal() and decimals < len(number) else None, None)
-            if number.isascii() and number.isdecimal() and 3 <= len(number) <= 10 and decimals < len(number):
+            good = re.fullmatch(r"[0-9]{3,10}\?{0,5}", number) and decimals < len(number)
+            if not number or good and user_input.get("skip"):
+                return self._done(number_typed(number, decimals, 0)[0] if number else None, None)
+            if good:
                 self._typed = {"number": number, "decimals": decimals}
                 return await self.async_step_find()
             errors = {"number": "not_a_number"}

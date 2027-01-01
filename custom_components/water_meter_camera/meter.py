@@ -16,7 +16,7 @@ from .const import CONF_APPLIANCES, CONF_CAMERA, CONF_FORGET, CONF_LITRES, CONF_
 from .counter import STILL, Counter
 from .leaks import Leaks
 from .reader import CLEAR, Reader
-from .reading import Reading, last_place
+from .reading import Reading, last_place, number_typed
 from .source import TROUBLE, pictures
 from .uses import Uses
 from .wheels import Wheels
@@ -71,7 +71,7 @@ class Meter:
             known = await self._wheel_store.async_load() or {}
             self.wheels = Wheels(wheels, known)
             if known.get("found") != wheels["found"]:  # found a moment ago, so the number that was typed then counts
-                self.reading_.typed(int(wheels["number"]) / 10 ** wheels["decimals"], self.litres, 10.0 ** -wheels["decimals"])
+                self.reading_.typed(*number_typed(wheels["number"], wheels["decimals"], self.litres))
                 self.wheels = Wheels(wheels, {"own": wheels["own"]})
         if self.logging:
             o = self.entry.options
@@ -234,6 +234,8 @@ class Meter:
         self._fresh = False
         new = self.wheels.check(self.litres, self.reading_.most(self.litres, self.wheels.step))
         if new is None:
+            if self.wheels.adjust(self.reading if self.reading_.exact else None):
+                self._wheel_store.async_delay_save(self._wheel_data, 1)
             return
         number, turned = new
         m3 = number * self.wheels.step

@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 
 class FakeMeter:
-    def __init__(self, size=(640, 480), center=(400, 300), radius=50, dial=(235, 235, 230), disc=None, pointer=(200, 20, 20), others=True, number=None, decimals=0, per_turn=1.0,
+    def __init__(self, size=(640, 480), center=(400, 300), radius=50, dial=(235, 235, 230), disc=None, pointer=(200, 20, 20), others=True, number=None, decimals=0, per_turn=1.0, hide=0,
                  wheel=True, clock=True, noise=3.0, blur=0.8, way=1, grey=False, glare=False, quality=75, seed=1) -> None:
         self.__dict__.update(locals())
         self._rnd = random.Random(seed)
@@ -37,6 +37,8 @@ class FakeMeter:
             c = ImageDraw.Draw(cell)
             for k in (0, 1):
                 number(c, int(whole + k) % 10, cell.width * 0.2, tall * (0.14 + (k - roll) * 1.1), cell.width * 0.6, tall * 0.72)
+            if i >= count - self.hide:
+                c.rectangle((0, 0, cell.width, cell.height), fill=(252, 252, 252))  # glare
             im.paste(cell, (int(x + i * wide), int(y)))
 
     def jpeg(self, turns: float, seconds: float = 0.0, light: float = 1.0) -> bytes:

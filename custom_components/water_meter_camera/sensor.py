@@ -102,7 +102,7 @@ class Shown(MeterEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         r, w = self.meter.reading_, self.meter.wheels
-        return {"wheels_show": round(w.shown * w.step, 3) if w else None, "can_lack_litres": round(r.loose + r.missed), **(self.meter.corrected or {})}
+        return {"wheels_show": round(w.shown * w.step, 3) if w else None, "wheels_read": "".join("x" if c else "-" for c in w.clear) if w else None, "can_lack_litres": round(r.loose + r.missed), **(self.meter.corrected or {})}
 
 
 class LastUse(MeterEntity, SensorEntity):

@@ -82,7 +82,7 @@ class Appliance:
     def most(self, now: float) -> float:
         """The most litres one use of it can be. 0 when it is off."""
         if self.how == "power":
-            return FILL if self.runs.running(now) else 0
+            return FILL if self.runs.takes_water(now) else 0
         if self.how == "state":
             return FILL if now - self._on <= HOLD else 0
         return inf if self._on == now else 0  # a valve opens and closes at once, and the log is cut right there

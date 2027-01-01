@@ -21,7 +21,8 @@ class Watch:
 
     def __init__(self, meter, step=1.0) -> None:
         self.meter = meter
-        model, own = find([meter.jpeg(0) for _ in range(6)], meter.number, meter.decimals)
+        seen = len(meter.number) - meter.hide
+        model, own = find([meter.jpeg(0) for _ in range(6)], meter.number[:seen] + "?" * meter.hide, meter.decimals)
         self.wheels, self.reading, self.turns, self.litres = Wheels(model, store(own)), Reading(), 0.0, 0.0
         self.reading.typed(meter.value(0), 0.0, step)
 
@@ -34,6 +35,8 @@ class Watch:
             if new:
                 m3 = new[0] * self.wheels.step
                 self.litres += self.reading.turned(m3, new[1]) if new[1] is not None else self.reading.shows(m3, self.wheels.step, self.litres)
+            else:
+                self.wheels.adjust(self.reading.value(self.litres) if self.reading.exact else None)
 
     def offline(self, litres, hours):
         self.turns += litres / self.meter.per_turn
@@ -112,3 +115,32 @@ def test_dark_picture_changes_nothing():
     for _ in range(10):
         watch.wheels.look(np.full((480, 640), 20.0), [0, 0])
         assert watch.wheels.check(0.0, watch.reading.most(0.0, 1.0)) is None
+
+
+def test_hidden_decimals_are_used_when_the_glare_goes_away_and_left_when_it_comes_back():
+    meter = FakeMeter(number="03851200", decimals=3, hide=3)
+    watch = Watch(meter, step=0.0)
+    watch.reading.typed(meter.value(0), 0.0)
+    assert watch.wheels.clear[5:] == [False] * 3 and watch.wheels.step == 1
+    watch.run(150, 30)
+    assert watch.wheels.clear[5:] == [False] * 3
+    meter.hide = 0
+    watch.run(330, 110)
+    assert watch.wheels.clear[5] and watch.wheels.step <= 0.1
+    watch.offline(250, hours=3)
+    watch.run(1, 10)
+    assert -101 * watch.wheels.step * 10 <= watch.wrong <= 5
+    assert watch.litres > 480 + 100
+    meter.hide = 3
+    watch.run(0, 480)
+    assert watch.wheels.clear[5:] == [False] * 3 and watch.wheels.step == 1 and watch.wheels.shown == 3851
+
+
+def test_hidden_decimals_are_not_used_when_the_count_is_rough():
+    meter = FakeMeter(number="03851200", decimals=3)
+    watch = Watch(meter, step=1.0)
+    watch.wheels.clear[5:] = [False] * 3
+    watch.wheels._measure()
+    watch.wheels.shown = 3851
+    watch.run(200, 60)
+    assert watch.wheels.clear[5:] == [False] * 3

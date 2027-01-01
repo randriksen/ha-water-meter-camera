@@ -74,7 +74,7 @@ async def learned(hass, tap, hass_client_no_auth):
         assert (await client.get(address.split("?")[0])).status == 401
         flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
         assert flow["step_id"] == "wheels"
-        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"number": "12,5", "decimals": 1})
+        flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"number": "12,5", "decimals": 1, "skip": True})
         assert flow["errors"] == {"number": "not_a_number"}
         flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"number": "0012345", "decimals": 1, "skip": True})
         assert flow["type"] is FlowResultType.CREATE_ENTRY
@@ -243,8 +243,8 @@ async def test_wheels_catch_up_after_a_restart(hass, learned, tap, hass_client_n
     with patch.object(config_flow.Options, "_few_pictures", few):
         flow = await hass.config_entries.options.async_init(learned.entry_id)
         flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "wheels"})
-        for number, step in (("97264", "wheels"), ("03851", "wheels_found")):
-            flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"number": number, "decimals": 0})
+        for number, step in (("97264", "wheels"), ("03851???", "wheels_found")):
+            flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"number": number, "decimals": number.count("?")})
             await hass.async_block_till_done()
             flow = await hass.config_entries.options.async_configure(flow["flow_id"])
             assert flow["step_id"] == step, flow

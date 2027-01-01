@@ -134,6 +134,13 @@ its own count when it is back, and adds the water that was missed to **Used**,
   that wheel turns, and then it is right to within a few litres.
 - **It reads the wheels that it can.** Glare on some of them is fine, but the more of
   the last ones it can read, the better.
+- **Wheels that are hidden now can be used later.** Type a `?` for each of the last ones
+  the camera can't see. When the glare is gone, it starts to use such a wheel after it has shown
+  the right number three times. It stops again if the wheel is hidden. `wheels_read` on
+  *Meter* shows which ones it reads, as in `xxxxx---`. A wheel for single litres
+  turns all the time, and is only used if it could be read from the start.
+- **Red wheels can be hard to read in the dark.** Red often looks pale in infrared light, so the
+  white numbers disappear. A lamp may help.
 - **It learns how the numbers look on your meter.** A number it has not seen there yet
   can be hard to tell from others. Then it adds the least it can be.
 - **It doesn't add more than can have run** in that time, 5 m³ an hour, so one

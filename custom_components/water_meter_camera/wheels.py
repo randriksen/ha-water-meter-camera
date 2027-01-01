@@ -13,10 +13,14 @@ from .reader import LearnError, open_picture, smaller
 
 TALL, BROAD = 24, 18  # the size a number is looked at in
 GLARE = 250  # brighter than this says nothing
+FOUND = 0.67  # how well the numbers must fit on average. Right ones gave 0.73 and more, wrong ones at most 0.65
 CLOSE = 0.02  # a wheel fits what was typed when no other number fits this much better
 SURE = 0.08  # how much better one number must fit than another before they are told apart
 OWN = 0.8  # likeness of two pictures of the same number on the same meter is above this, and of other numbers below it
 LOOKS = 5  # looks in a row before a number is believed
+AGREE = 3  # different numbers a hidden wheel must show just when the count says so, before it is used
+EXACT = 0.003  # cubic metres that the count can be wrong then
+BLIND = 150  # looks in a row without sense, before a wheel is taken out of use
 
 
 SHARE = 0.86  # of the height is the number itself
@@ -188,12 +192,12 @@ def _points(drawn: np.ndarray, own: dict[int, np.ndarray], own_like: np.ndarray)
 
 
 def find(jpegs: list[bytes], number: str, decimals: int, progress: Callable[[float], None] = lambda _: None) -> tuple[dict, dict[int, np.ndarray]]:
-    """Find the wheels that show this number. Returns where they are, and how the numbers look on this meter."""
+    """Find the wheels that show this number. It can end with a ? for each wheel that can not be seen now. Returns where they are, and how the numbers look on this meter."""
     pictures = [np.asarray(im) for j in jpegs[-9:] if (im := open_picture(j)) is not None]
     pictures = [p for p in pictures if p.shape == pictures[-1].shape]
     if not pictures:
         raise LearnError("no_pictures")
-    grey, digits = np.median(pictures, 0).astype(np.float32), [int(c) for c in number]
+    grey, digits = np.median(pictures, 0).astype(np.float32), [int(c) for c in number.rstrip("?")]
     best = None
     for _, place in _rough(grey, digits, progress)[:16]:
         score, place = _fine(grey, place, digits)
@@ -202,8 +206,8 @@ def find(jpegs: list[bytes], number: str, decimals: int, progress: Callable[[flo
         fits = (right > 0.55) & (right >= like.max(1) - CLOSE)
         if best is None or (fits.sum(), score) > best[0]:
             best = (fits.sum(), score), place, fits, like, cells
-    (count, _), place, fits, like, cells = best
-    if count < max(2, 0.7 * len(digits)):
+    (count, score), place, fits, like, cells = best
+    if count < max(2, 0.7 * len(digits)) or score < FOUND:
         raise LearnError("no_wheels")
     own: dict[int, np.ndarray] = {}
     for i in np.argsort(-like[np.arange(len(digits)), digits]):
@@ -215,7 +219,7 @@ def find(jpegs: list[bytes], number: str, decimals: int, progress: Callable[[flo
     clear = fits | (right > points.max(1) + SURE)
     model = {k: round(float(place[k]), 2) for k in ("angle", "step", "tall")} | {
         "first": [round(float(v), 1) for v in place["first"]], "sign": int(place["sign"]), "kind": int(place["kind"]),
-        "number": number, "decimals": decimals, "clear": [bool(c) for c in clear]}
+        "number": number, "decimals": decimals, "clear": [bool(c) for c in clear] + [False] * (len(number) - len(digits))}
     return model, own
 
 
@@ -242,9 +246,11 @@ class Wheels:
     def __init__(self, model: dict, data: dict | None = None) -> None:
         data = data or {}
         self._model, self._count = model, len(model["clear"])
-        self._last = max(i for i, c in enumerate(model["clear"]) if c)  # the finest wheel that can be read
-        self.step = 10.0 ** (self._count - 1 - self._last - model["decimals"])  # cubic metres for each number on it
+        self.clear: list[bool] = list(data.get("clear", model["clear"]))  # changes when the light does
+        self._measure()
         self.shown: int = data.get("shown", int(model["number"][: self._last + 1]))
+        self._agreed: dict[int, set[int]] = {}
+        self._blind = 0
         self._certain: bool = data.get("certain", True)
         self._own = {int(k): np.array(v, float).reshape(TALL, BROAD) / 100 for k, v in data.get("own", {}).items()}
         self._points: np.ndarray | None = None
@@ -256,7 +262,11 @@ class Wheels:
         self._times = 0
 
     def data(self) -> dict:
-        return {"shown": self.shown, "certain": self._certain, "own": {str(k): (v * 100).round().astype(int).ravel().tolist() for k, v in self._own.items()}}
+        return {"clear": self.clear, "shown": self.shown, "certain": self._certain, "own": {str(k): (v * 100).round().astype(int).ravel().tolist() for k, v in self._own.items()}}
+
+    def _measure(self) -> None:
+        self._last = max(i for i, c in enumerate(self.clear) if c)  # the finest wheel that can be read
+        self.step = 10.0 ** (self._count - 1 - self._last - self._model["decimals"])  # cubic metres for each number on it
 
     def typed(self, m3: float) -> None:
         self.shown, self._certain = floor(m3 / self.step + 1e-6), False
@@ -283,7 +293,7 @@ class Wheels:
 
     def _read(self, highest: int) -> tuple[int, bool] | None:
         """(number, sure of it), from what the wheels can show now."""
-        clear = [i for i in range(self._last + 1) if self._model["clear"][i]]
+        clear = [i for i in range(self._last + 1) if self.clear[i]]
         can = np.arange(self.shown, min(max(highest, self.shown), self.shown + 20000) + 1)
         digits = self._digits(can)[:, clear]
         total = self._points[clear, digits].sum(1)
@@ -301,7 +311,9 @@ class Wheels:
         """Call after look(), with the count and the most cubic metres the meter can show. Returns the new number, and the count when the wheel turned if that was seen."""
         seen = self._read(floor(most / self.step + 1e-9))
         if seen is None:
+            self._blind += 1
             return None
+        self._blind = 0
         number, sure = seen
         if number == self.shown:
             self._new, self._same = None, litres
@@ -326,7 +338,7 @@ class Wheels:
         """Remember how the numbers look here. Much better than drawn ones."""
         for i, d in enumerate(self._digits(self.shown)):
             d = int(d)
-            if not self._model["clear"][i]:
+            if not self.clear[i]:
                 continue
             if d in self._own:
                 if self._own_like[i, d] > OWN + 0.05:
@@ -334,3 +346,38 @@ class Wheels:
             elif self._certain:
                 self._own[d] = _patch(self._drawn_cells[i, d])
                 return  # the other lists belong to the old set
+
+    def adjust(self, m3: float | None) -> bool:
+        """Start to use wheels that have become visible, and stop using those that have been hidden. m3: what the meter shows, only when that is known to the litre. Call after check()."""
+        if self._blind >= BLIND:
+            self._blind = 0
+            best = self._points.max(1)
+            worst = min((i for i, c in enumerate(self.clear) if c), key=lambda i: best[i])
+            if sum(self.clear) < 2 or best[worst] > 0.05:
+                return False
+            old = self._last
+            self.clear[worst] = False
+            self._measure()
+            self.shown //= 10 ** (old - self._last)
+            self.broken()
+            return True
+        if m3 is None:
+            return False
+        for i in (i for i, c in enumerate(self.clear) if not c):
+            unit = 10.0 ** (self._count - 1 - i - self._model["decimals"])
+            low, high = floor((m3 - EXACT) / unit), floor((m3 + EXACT) / unit)
+            if low != high:
+                continue  # it may be turning now, and a wheel for single litres always is
+            expected, others = low % 10, np.delete(self._points[i], low % 10).max()
+            agreed = self._agreed.setdefault(i, set())
+            if self._points[i, expected] > max(others + SURE, -0.15):
+                agreed.add(expected)
+            elif others > self._points[i, expected] + SURE:
+                agreed.clear()
+            if len(agreed) >= AGREE:
+                self.clear[i], self._agreed = True, {}
+                self._measure()
+                self.shown = floor(m3 / self.step + 1e-6)
+                self.broken()
+                return True
+        return False

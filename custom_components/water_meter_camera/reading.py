@@ -23,6 +23,10 @@ class Reading:
         """step: cubic metres for the last number that was typed."""
         self.offset, self.loose, self.missed = m3 - litres / 1000, step * 1000, 0.0
 
+    @property
+    def exact(self) -> bool:
+        return self.offset is not None and self.loose + self.missed < 1
+
     def gap(self, seconds: float) -> None:
         self.missed += seconds / 3600 * MOST_FLOW
 
@@ -51,6 +55,13 @@ class Reading:
         ran = self._add((m3 - self.value(litres)) * 1000)
         self.loose = self.missed = 0.0
         return ran
+
+
+def number_typed(number: str, decimals: int, litres: float) -> tuple[float, float, float]:
+    """What Reading.typed() needs, from the numbers on the wheels. A ? at the end is a wheel that can not be seen."""
+    known = number.rstrip("?")
+    step = 10.0 ** (len(number) - len(known) - decimals)
+    return int(known) * step, litres, step
 
 
 def last_place(m3: float) -> float:

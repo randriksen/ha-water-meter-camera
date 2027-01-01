@@ -31,8 +31,8 @@ def guess(use: dict, examples: list[dict], on: dict[str, float], own: dict[str, 
     best = None
     for e in examples:
         if min(litres, e["litres"]) > 1.5:
-            a, b = abs(log(litres / e["litres"])) / 0.2, abs(log(flow / e["flow"])) / 0.15
-            if a < 1 and b < 1 and use["steady"] and (best is None or a + b < best[0]):
+            a, b = abs(log(litres / e["litres"])) / 0.25, abs(log(flow / e["flow"])) / 0.15
+            if a < 1 and b < 1 and (use["steady"] or on) and (best is None or a + b < best[0]):
                 best = (a + b, e["kind"])
     if best:
         return best[1], best[0] < 1

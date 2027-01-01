@@ -3,7 +3,7 @@ from math import inf
 
 import pytest
 
-from custom_components.water_meter_camera.uses import Uses
+from custom_components.water_meter_camera.uses import Uses, guess
 from custom_components.water_meter_camera.runs import Runs
 
 
@@ -114,3 +114,23 @@ def test_the_valve_is_told_late():
             uses.add(t, litres, {name: inf for name in on})
     assert [u["kind"] for u in uses.log] == ["Garden"]
     assert uses.log[0]["litres"] == pytest.approx(litres, abs=0.2)
+
+
+def test_water_after_the_last_spin_is_not_the_wash():
+    runs = Runs()
+    now = 0.0
+    for watts, minutes in ((2000, 20), (150, 30), (600, 5), (25, 30)):
+        for _ in range(minutes * 6):
+            now += 10
+            runs.power(now, watts)
+        if watts == 600:
+            assert runs.takes_water(now)
+    assert runs.running(now) and not runs.takes_water(now)
+
+
+def test_a_flush_during_a_wash():
+    """The washing machine fills at the same time, so the flow is not steady."""
+    examples = [{"kind": "Toilet", "litres": 6.0, "flow": 6.0}]
+    flush = {"litres": 7.3, "flow": 6.3, "seconds": 70, "steady": False}
+    assert guess(flush, examples, {"Washing machine": 25}, {})[0] == "Toilet"
+    assert guess({**flush, "litres": 12, "flow": 13.5}, examples, {"Washing machine": 25}, {})[0] == "Washing machine"
