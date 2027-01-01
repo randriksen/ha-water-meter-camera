@@ -12,7 +12,7 @@ from .runs import ON, Runs
 
 ON_STATES = {"on", "running", "run", "in_use", "true", "program_running", "active", "open", "opening", "filling",
              "wash", "washing", "main_wash", "pre_wash", "rinse", "rinsing"}
-HOLD = 40  # seconds it still counts as on, because a use is not finished before the water has been still for a while
+HOLD = 40  # seconds a machine still counts as on, because a use is not finished before the water has been still for a while
 FILL = 25  # litres, a machine that runs seldom takes more at once
 
 
@@ -83,6 +83,6 @@ class Appliance:
         """The most litres one use of it can be. 0 when it is off."""
         if self.how == "power":
             return FILL if self.runs.running(now) else 0
-        if now - self._on > HOLD:
-            return 0
-        return FILL if self.how == "state" else inf
+        if self.how == "state":
+            return FILL if now - self._on <= HOLD else 0
+        return inf if self._on == now else 0  # a valve opens and closes at once, and the log is cut right there

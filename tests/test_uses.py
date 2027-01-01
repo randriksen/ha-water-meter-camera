@@ -90,3 +90,27 @@ def test_an_appliance_is_only_recognised_while_it_runs():
     assert uses.log[-1]["kind"] == "Washing machine" and uses.log[-1]["sure"]
     play(fill, uses=uses, start=20000)
     assert uses.log[-1]["kind"] == "Unknown"
+
+
+def test_a_valve_opens_in_the_middle_of_a_shower():
+    """Shower, then the garden too, then the garden closes a little before its water stops."""
+    uses, t, litres = Uses([], appliances=["Garden", "Hedge"]), 0.0, 0.0
+    for flow, seconds, on in ((0, 9, ()), (9, 300, ()), (20, 3, ()), (20, 600, ("Garden",)), (20, 60, ("Garden", "Hedge")), (20, 3, ()), (0, 60, ())):
+        for _ in range(seconds * 6):
+            t += 1 / 6
+            litres += flow / 360
+            uses.add(t, litres, {name: inf for name in on})
+    assert [u["kind"] for u in uses.log] == ["Shower", "Garden", "Several at once"]
+    assert [u["litres"] for u in uses.log][:2] == pytest.approx([46, 200], abs=1)
+    assert sum(uses.totals.values()) == pytest.approx(litres, abs=1.2)
+
+
+def test_the_valve_is_told_late():
+    uses, t, litres = Uses([], appliances=["Garden"]), 0.0, 0.0
+    for flow, seconds, on in ((0, 9, ()), (12, 4, ()), (12, 300, ("Garden",)), (12, 4, ()), (0, 60, ())):
+        for _ in range(seconds * 6):
+            t += 1 / 6
+            litres += flow / 360
+            uses.add(t, litres, {name: inf for name in on})
+    assert [u["kind"] for u in uses.log] == ["Garden"]
+    assert uses.log[0]["litres"] == pytest.approx(litres, abs=0.2)

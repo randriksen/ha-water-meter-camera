@@ -112,7 +112,8 @@ you have named, or one of your appliances.
 - **It says Unknown when it isn't sure.**
 - **Name your own places,** such as each toilet, a bath or a hot tub.
 - **Add anything that uses water and has a sensor,** as many as you like. See below.
-- **Two things at once** usually become one use.
+- **Two things at once** usually become one use. While a garden valve is open, all
+  the water counts as the garden's.
 
 ### Appliances and other things with a sensor
 
@@ -122,7 +123,7 @@ Choose one sensor for each, and give it a name. It gets its own total.
 |---|---|---|
 | Litres or m³ it has used | A water softener, a garden computer, a second water meter | Compared with the meter, so there is little to guess |
 | Flow | A smart shower or valve | Water that runs while the flow is above zero belongs to it |
-| A valve | Garden watering | Water that runs while it is open belongs to it |
+| A valve | Garden watering, such as GARDENA smart | Water that runs while it is open belongs to it. The log is cut when it opens and closes, so a shower just before is kept apart |
 | Power | The plug of a dishwasher or washing machine | Water that runs while it is on probably belongs to it. Each run also gets its litres, and similar runs are grouped into likely programs |
 | On or running | A machine that is in Home Assistant already | Water that runs while it is on probably belongs to it |
 

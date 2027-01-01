@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from math import log
+from math import inf, log
 from statistics import median
 from time import gmtime, strftime
 
@@ -12,6 +12,7 @@ SLOTS = 10  # the newest uses can be corrected, each keeps its slot until ten ne
 NO_LESSON = ["Several at once", "Other", "Unknown"]
 MACHINE_LEAST = 0.5  # litres, less than this is somebody at a tap while a machine runs
 SHOWER_FLOW = (4, 16)  # litres a minute, until a real shower has been named
+VALVE_LATE = 10  # seconds that the news about a valve can be behind the water
 QUIET = 20  # seconds without water that end a use
 KEEP_TIME = 3600  # seconds after which the time of day can be dropped
 STEP = 0.02  # turns of the pointer that count as water running
@@ -24,6 +25,9 @@ def guess(use: dict, examples: list[dict], on: dict[str, float], own: dict[str, 
     litres, flow, seconds = use["litres"], use["flow"], use["seconds"]
     if own and (most := max(own, key=own.get)) and own[most] > 0.1 * litres:
         return (most, True) if own[most] > 0.75 * litres else ("Several at once", True)
+    valves = [name for name, most in on.items() if most == inf]
+    if valves:
+        return (valves[0], True) if len(valves) == 1 else ("Several at once", True)
     best = None
     for e in examples:
         if min(litres, e["litres"]) > 1.5:
@@ -63,6 +67,8 @@ class Uses:
         self._open: list[tuple[float, float]] | None = None
         self._moved = self._mark = 0.0
         self._own: dict[str, float] = {}
+        self._valves: dict[str, float] = {}  # open now
+        self._closed: dict[str, float] = {}  # closed when this use began, so its last drops belong to them
         self.finished: dict | None = None  # the newest use on its own, before an appliance's fills are added up
 
     def data(self) -> dict:
@@ -71,6 +77,15 @@ class Uses:
     def add(self, now: float, litres: float, on: dict[str, float], own: dict[str, float] | None = None) -> bool:
         """Take the count at this moment, and what the appliances' own counts show. True when a use was finished."""
         own = own or {}
+        valves = {name: most for name, most in on.items() if most == inf}
+        if valves != self._valves:
+            before, self._valves = self._valves, valves
+            if self._open is not None and (before or now - self._open[0][0] > VALVE_LATE):
+                mark = self._mark
+                done = self.finish({**{k: v for k, v in on.items() if v != inf}, **before}, own)
+                self._open, self._own, self._closed = [(now, mark)], own, {} if valves else before
+                self._moved, self._mark = now, mark
+                return done
         if self._open is None:
             self._recent.append((now, litres))
             while len(self._recent) > 2 and self._recent[0][0] < now - 5:
@@ -93,6 +108,7 @@ class Uses:
 
     def finish(self, on: dict[str, float], own: dict[str, float] | None = None) -> bool:
         pts, self._open = self._open, None
+        closed, self._closed = self._closed, {}
         self._recent.clear()
         if not pts:
             return False
@@ -101,6 +117,8 @@ class Uses:
         if litres < SMALLEST * self._unit or len(pts) < 2:
             return False
         seconds = max(1.0, self._moved - pts[0][0])
+        if seconds <= VALVE_LATE:
+            on = {**on, **closed}
         speeds = []
         for i, (t, v) in enumerate(pts):
             j = next((j for j in range(i + 1, len(pts)) if pts[j][0] - t >= 4), None)
@@ -115,7 +133,7 @@ class Uses:
                                          {k: v - self._own.get(k, v) for k, v in (own or {}).items()})
         self.finished = dict(use)
         self.totals[use["kind"]] += use["litres"]
-        if use["kind"] in self.appliances:
+        if use["kind"] in self.appliances or closed and seconds <= VALVE_LATE:
             for old in reversed(self.log[-20:]):
                 if old["kind"] == use["kind"] and "start" in old and use["start"] - old["start"] - old["seconds"] < 5400:
                     old["litres"] = round(old["litres"] + use["litres"], 2)
