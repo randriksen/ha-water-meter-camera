@@ -28,11 +28,11 @@ class Seen(MeterEntity, BinarySensorEntity):
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def _now(self):
-        return self.meter.watching
+        return self.meter.watching, round(self.meter.score, 1), tuple(round(v) for v in self.meter.reader.moved)
 
     @property
     def is_on(self):
-        return self._now()
+        return self.meter.watching
 
     @property
     def extra_state_attributes(self):
