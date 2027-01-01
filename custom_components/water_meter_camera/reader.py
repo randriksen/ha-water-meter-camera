@@ -20,7 +20,7 @@ MAX_PICTURES = 300
 
 
 class LearnError(Exception):
-    """The pointer could not be learned. The text is a key in strings.json."""
+    """The pointer could not be learned. The text is a key in translations/en.json."""
 
 
 def _open(jpeg: bytes) -> Image.Image | None:
