@@ -9,7 +9,7 @@ from math import floor
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from .reader import LearnError, open_picture
+from .reader import LearnError, open_picture, smaller
 
 TALL, BROAD = 24, 18  # the size a number is looked at in
 GLARE = 250  # brighter than this says nothing
@@ -102,9 +102,9 @@ def _fit(grey: np.ndarray, place: dict, digits: list[int], kind: int) -> float:
 
 def _rough(grey: np.ndarray, digits: list[int], progress: Callable[[float], None]) -> list[tuple[float, dict]]:
     """Look for the row of numbers in every direction and size."""
-    w = min(320, grey.shape[1])
-    zoom = grey.shape[1] / w
-    small = Image.fromarray(grey.clip(0, GLARE).astype(np.uint8)).resize((w, round(grey.shape[0] / zoom)), Image.Resampling.BOX)
+    new = smaller(grey.shape[::-1], 320)
+    zoom = grey.shape[1] / new[0]
+    small = Image.fromarray(grey.clip(0, GLARE).astype(np.uint8)).resize(new, Image.Resampling.BOX)
     side = int(np.hypot(*small.size)) + 2
     board = Image.new("L", (side, side), int(np.median(np.asarray(small))))
     board.paste(small, ((side - small.width) // 2, (side - small.height) // 2))

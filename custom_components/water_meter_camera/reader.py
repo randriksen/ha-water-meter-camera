@@ -29,9 +29,16 @@ def open_picture(data: bytes, mode: str = "L") -> Image.Image | None:
     """None for anything that is not a picture of a sensible size. What a camera sends can not be trusted."""
     try:
         with Image.open(io.BytesIO(data), formats=FORMATS) as im:
-            return im.convert(mode) if 32 <= min(im.size) and max(im.size) <= MAX_SIDE else None
+            short, long = sorted(im.size)
+            return im.convert(mode) if short >= 32 and long <= min(MAX_SIDE, short * 4) else None
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
         return None
+
+
+def smaller(size: tuple[int, int], width: int) -> tuple[int, int]:
+    """A size to work in. Tall pictures are made smaller too, because hundreds of them are kept in memory."""
+    k = min(1.0, width / size[0], width * 1.5 / size[1])
+    return max(1, round(size[0] * k)), max(1, round(size[1] * k))
 
 
 class _Ring:
@@ -272,8 +279,8 @@ def _stack(jpegs: list[bytes], width: int | None = None, box=None) -> tuple[np.n
             continue
         if box:
             im = im.crop(box)
-        if width and im.width > width:
-            im = im.resize((width, max(1, round(im.height * width / im.width))), Image.Resampling.BOX)
+        if width and (new := smaller(im.size, width)) != im.size:
+            im = im.resize(new, Image.Resampling.BOX)
         out.append(np.asarray(im, np.uint8))
     if size is None:
         raise LearnError("no_pictures")

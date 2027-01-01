@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.helpers import entity_registry as er
 
-from custom_components.water_meter_camera.reader import open_picture
+from custom_components.water_meter_camera.reader import _stack, open_picture
 from custom_components.water_meter_camera.source import MAX_BUFFER, TROUBLE, pictures
 
 
@@ -26,9 +26,19 @@ def _bmp():
     return out.getvalue()
 
 
-@pytest.mark.parametrize("data", [b"", b"\xff\xd8\xff\xd9", b"not a picture", _png(60000, 60000), _png(8000, 8000), _png(8, 8), _bmp()])
+@pytest.mark.parametrize("data", [b"", b"\xff\xd8\xff\xd9", b"not a picture", _png(60000, 60000), _png(8000, 8000), _png(8, 8), _png(320, 4096), _bmp()])
 def test_bad_pictures_are_left_out(data):
     assert open_picture(data) is None
+
+
+@pytest.mark.parametrize("size", [(320, 1280), (1024, 4096), (4096, 1024), (1080, 1920), (640, 480)])
+def test_many_pictures_stay_small_in_memory(size):
+    out = io.BytesIO()
+    Image.new("L", size, 90).save(out, "JPEG")
+    pictures, was = _stack([out.getvalue()] * 3, 320)
+    assert was == size
+    assert pictures[0].nbytes <= 320 * 480  # 300 of them, as the learning keeps, are at most 46 MB
+    assert pictures.shape[2] / pictures.shape[1] == pytest.approx(size[0] / size[1], rel=0.02)
 
 
 async def _camera(hass, aiohttp_server, handler):
