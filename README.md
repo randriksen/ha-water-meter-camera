@@ -103,17 +103,31 @@ Two automations are worth having. The names of your entities may differ.
 ## What was the water used for?
 
 This is off until you turn it on under **Configure > Settings**. It then keeps a
-log of each use, and guesses whether it was the shower, a toilet, a tap, the
-dishwasher or the washing machine.
+log of each use, and guesses whether it was the shower, a tap, one of the places
+you have named, or one of your appliances.
 
 - **You teach it.** The last ten uses each have a menu, *Recent use 1* to *10*. Say
   what one was, and it recognises the next one with about the same amount and flow.
   Toilets are easy, because they fill the same way every time.
 - **It says Unknown when it isn't sure.**
-- **Machines:** choose a sensor that shows when the dishwasher runs, and the power
-  sensor of the washing machine's plug. Each wash then gets its litres, and similar
-  washes are grouped into likely programs.
+- **Name your own places,** such as each toilet, a bath or a hot tub.
+- **Add anything that uses water and has a sensor,** as many as you like. See below.
 - **Two things at once** usually become one use.
+
+### Appliances and other things with a sensor
+
+Choose one sensor for each, and give it a name. It gets its own total.
+
+| Sensor | Such as | How it is used |
+|---|---|---|
+| Litres or m³ it has used | A water softener, a garden computer, a second water meter | Compared with the meter, so there is little to guess |
+| Flow | A smart shower or valve | Water that runs while the flow is above zero belongs to it |
+| A valve | Garden watering | Water that runs while it is open belongs to it |
+| Power | The plug of a dishwasher or washing machine | Water that runs while it is on probably belongs to it. Each run also gets its litres, and similar runs are grouped into likely programs |
+| On or running | A machine that is in Home Assistant already | Water that runs while it is on probably belongs to it |
+
+A sensor that only tells its litres when the whole program is done comes too late
+for this. Choose one that shows when the machine runs instead.
 
 ### Think about who lives there
 
@@ -121,8 +135,8 @@ Water shows when people are at home, get up at night and shower. Tell everyone w
 water runs through your meter, and think about whether you need the log at all.
 
 Unless you turn it off, the log forgets the time of day once a use is more than an
-hour old and no longer among the last ten. That covers the log of uses only. Washes
-keep their start time, and Home Assistant's own history of all the entities is
+hour old and no longer among the last ten. That covers the log of uses only. Runs
+of appliances keep their start time, and Home Assistant's own history of all the entities is
 kept for as long as you have set in the
 [recorder](https://www.home-assistant.io/integrations/recorder/).
 
@@ -167,7 +181,7 @@ It does not read the number wheels.
 
 ## Developing
 
-`reader.py`, `counter.py`, `uses.py` and `washes.py` hold the logic and know nothing
+`reader.py`, `counter.py`, `uses.py` and `runs.py` hold the logic and know nothing
 about Home Assistant. The tests draw made-up meters, so they need no camera.
 
 ```

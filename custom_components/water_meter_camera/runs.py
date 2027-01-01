@@ -1,24 +1,24 @@
-"""Follows the washing machine's plug, adds the water it took and sorts the washes into likely programs. No Home Assistant code in here."""
+"""Follows an appliance's plug, adds the water it took and sorts the runs into likely programs. No Home Assistant code in here."""
 from __future__ import annotations
 
 from math import log
 from statistics import median
 
-ON = 2.0  # watts
-PAUSE = 180  # seconds below ON that end a wash, a wash itself never pauses for more than about 2 minutes
+ON = 5.0  # watts
+PAUSE = 600  # seconds below ON that end a run, because machines pause between steps
 SHORTEST = 600
 KEEP = 500
 
 
 def alike(a: dict, b: dict) -> float | None:
-    """How different two washes are, or None when they are not the same program. Water counts only when both have it."""
+    """How different two runs are, or None when they are not the same program. Water counts only when both have it."""
     parts = [abs(log(a["minutes"] / b["minutes"])) / 0.15, abs(a["kwh"] - b["kwh"]) / max(0.06, 0.3 * max(a["kwh"], b["kwh"]))]
     if a.get("litres") and b.get("litres"):
         parts.append(abs(log(a["litres"] / b["litres"])) / 0.3)
     return None if max(parts) > 1 else sum(parts) / len(parts)
 
 
-class Washes:
+class Runs:
     def __init__(self, data: dict | None = None) -> None:
         self.log: list[dict] = (data or {}).get("log", [])
         self._run: dict | None = None
@@ -31,13 +31,13 @@ class Washes:
         return self._run is not None and now - self._run["end"] < PAUSE
 
     def water(self, litres: float) -> None:
-        """A fill that belongs to the wash that is on."""
+        """A fill that belongs to the run that is on."""
         if self._run:
             self._run["litres"] += litres
             self._run["fills"] += 1
 
     def power(self, now: float, watts: float | None) -> bool:
-        """Take the plug's power at this moment. True when a wash was finished."""
+        """Take the plug's power at this moment. True when a run was finished."""
         if self._last and self._run and now - self._last[0] < 120:
             self._run["wh"] += self._last[1] * (now - self._last[0]) / 3600
         self._last = (now, watts or 0.0)
@@ -56,7 +56,7 @@ class Washes:
         return False
 
     def programs(self) -> list[dict]:
-        """Groups of washes that look the same, the most common first."""
+        """Groups of runs that look the same, the most common first."""
         groups: list[list[dict]] = []
         for w in self.log:
             best = None

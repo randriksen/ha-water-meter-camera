@@ -104,7 +104,7 @@ def value(hass, entry, key, domain="sensor"):
 async def settings(hass, entry, **new):
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"next_step_id": "settings"})
-    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"litres_per_turn": 1, "log_uses": True, "toilets": ["Green toilet"], "forget_times": True, **new})
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {"litres_per_turn": 1, "log_uses": True, "places": ["Green toilet"], "forget_times": True, **new})
     await hass.async_block_till_done()
     return flow
 
@@ -129,8 +129,8 @@ async def test_counts_and_remembers(hass, learned, tap):
 
 async def test_log_learns_a_toilet(hass, learned, tap):
     assert er.async_get(hass).async_get_entity_id("sensor", DOMAIN, f"{learned.entry_id}_last_use") is None
-    flow = await settings(hass, learned, toilets=["Shower"])
-    assert flow["errors"] == {"toilets": "name_taken"}
+    flow = await settings(hass, learned, places=["Shower"])
+    assert flow["errors"] == {"places": "name_taken"}
     assert (await settings(hass, learned))["type"] is FlowResultType.CREATE_ENTRY
     await run(hass, learned, tap, 10, 0)
     for _ in range(2):
@@ -143,7 +143,7 @@ async def test_log_learns_a_toilet(hass, learned, tap):
     assert value(hass, learned, "last_use").state == "Green toilet"
     assert float(value(hass, learned, "use_green_toilet").state) == pytest.approx(12, abs=0.2)
     # a toilet that is taken away does not break what is in the log
-    await settings(hass, learned, toilets=[])
+    await settings(hass, learned, places=[])
     assert value(hass, learned, "recent_1", "select").state == "unknown"
 
 
@@ -185,3 +185,40 @@ async def test_lost_camera_says_no_address(hass, caplog):
             await asyncio.sleep(0)
         task.cancel()
     assert "Lost the water meter camera (LookupError)" in caplog.text and "secret" not in caplog.text
+
+
+async def test_any_appliance(hass, learned, tap):
+    """A plug, a valve and a thing with its own water meter."""
+    hass.states.async_set("sensor.plug", "0.5", {"unit_of_measurement": "kW", "device_class": "power", "friendly_name": "Dishwasher"})
+    hass.states.async_set("valve.garden", "closed", {"friendly_name": "Garden"})
+    hass.states.async_set("sensor.softener", "1.5", {"unit_of_measurement": "m³", "device_class": "water", "friendly_name": "Shower"})
+    entities = ["sensor.plug", "valve.garden", "sensor.softener"]
+    flow = await settings(hass, learned, appliances=entities)
+    assert flow["step_id"] == "names"
+    names = {e: k.description["suggested_value"] for e in entities for k in flow["data_schema"].schema if k == e}
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], names)
+    assert flow["errors"] == {"base": "name_taken"}
+    flow = await hass.config_entries.options.async_configure(flow["flow_id"], {**names, "sensor.softener": "Softener"})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert [a["how"] for a in learned.options["appliances"]] == ["power", "valve", "water"]
+
+    await run(hass, learned, tap, 10, 0)
+    await run(hass, learned, tap, 40, 6)
+    await run(hass, learned, tap, 30, 0)
+    assert value(hass, learned, "last_use").state == "Dishwasher"
+    hass.states.async_set("sensor.plug", "0", {"unit_of_measurement": "kW", "device_class": "power"})
+    for a in learned.runtime_data.appliances:
+        a.poll(1_700_000_000 + tap.now + 700)
+    hass.states.async_set("valve.garden", "open")
+    await run(hass, learned, tap, 60, 10)
+    hass.states.async_set("valve.garden", "closed")
+    await run(hass, learned, tap, 30, 0)
+    assert value(hass, learned, "last_use").state == "Garden"
+    await run(hass, learned, tap, 40, 0)
+    await run(hass, learned, tap, 60, 10)
+    hass.states.async_set("sensor.softener", "1.5099", {"unit_of_measurement": "m³", "device_class": "water"})
+    await run(hass, learned, tap, 30, 0)
+    assert value(hass, learned, "last_use").state == "Softener"
+    assert float(value(hass, learned, "use_softener").state) == pytest.approx(10, abs=0.2)
+    assert value(hass, learned, "run_dishwasher").name.endswith("Dishwasher last run")

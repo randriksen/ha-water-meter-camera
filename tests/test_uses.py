@@ -1,18 +1,22 @@
 """Made-up water, cut into uses and named."""
+from math import inf
+
 import pytest
 
 from custom_components.water_meter_camera.uses import Uses
-from custom_components.water_meter_camera.washes import Washes
+from custom_components.water_meter_camera.runs import Runs
 
 
-def play(parts, on=(), uses=None, start=0.0, unit=1.0):
-    uses = uses or Uses(["Toilet"], unit=unit)
+def play(parts, on=(), uses=None, start=0.0, unit=1.0, own=None):
+    """on: what is running. own: the share of the water that each thing measures itself."""
+    uses = uses or Uses(["Toilet", "Garden water"], appliances=["Dishwasher", "Washing machine", "Garden valve"], unit=unit)
+    most = {name: inf if "valve" in name else 25 for name in on}
     t, litres = start, 0.0
     for flow, seconds in parts:
         for _ in range(int(seconds * 6)):
             t += 1 / 6
             litres += flow / 360
-            uses.add(t, litres, list(on))
+            uses.add(t, litres, most, {k: v * litres for k, v in (own or {}).items()})
     return uses, litres
 
 
@@ -24,6 +28,8 @@ def play(parts, on=(), uses=None, start=0.0, unit=1.0):
     ([(0, 9), (6, 60), (0, 40)], (), "Unknown"),
     ([(0, 9), (2, 60), (0, 600), (2, 50), (0, 900), (2, 60), (0, 40)], ("Dishwasher",), "Dishwasher"),
     ([(0, 9), (7, 90), (0, 900), (7, 110), (0, 40)], ("Washing machine",), "Washing machine"),
+    ([(0, 9), (12, 900), (0, 40)], ("Garden valve",), "Garden valve"),
+    ([(0, 9), (1, 12), (0, 40)], ("Washing machine",), "Tap"),
 ])
 def test_guesses(parts, on, kind):
     uses, litres = play(parts, on)
@@ -56,14 +62,31 @@ def test_slow_drip_is_still_counted():
     assert uses.log == []  # never stops, so it is not a use yet
 
 
-def test_washes_are_grouped():
-    washes, t = Washes(), 0
+def test_runs_are_grouped():
+    runs, t = Runs(), 0
     for litres, top, minutes in ((40, 2000, 60), (42, 2000, 61), (25, 300, 30)):
-        for watts, seconds in ((0, 600), (top, minutes * 60), (0, 300)):
+        for watts, seconds in ((0, 600), (top, minutes * 60), (0, 900)):
             for i in range(seconds // 5):
                 t += 5
                 if watts and i == 20:
-                    washes.water(litres)
-                washes.power(t, watts)
-    assert [w["litres"] for w in washes.log] == [40, 42, 25]
-    assert [p["times"] for p in washes.programs()] == [2, 1]
+                    runs.water(litres)
+                runs.power(t, watts)
+    assert [w["litres"] for w in runs.log] == [40, 42, 25]
+    assert [p["times"] for p in runs.programs()] == [2, 1]
+
+
+@pytest.mark.parametrize(("share", "kind"), [(0.95, "Softener"), (0.4, "Several at once"), (0.0, "Unknown")])
+def test_things_that_measure_their_own_water(share, kind):
+    uses, _ = play([(0, 9), (20, 120), (0, 40)], uses=Uses([], appliances=["Softener"]), own={"Softener": share})
+    assert [u["kind"] for u in uses.log] == [kind]
+
+
+def test_an_appliance_is_only_recognised_while_it_runs():
+    fill = [(0, 9), (7, 90), (0, 40)]
+    uses, _ = play(fill, on=("Dishwasher", "Washing machine"))
+    assert not uses.log[0]["sure"]
+    uses.correct(uses.slot(0), "Washing machine")
+    play(fill, on=("Dishwasher", "Washing machine"), uses=uses, start=9000)
+    assert uses.log[-1]["kind"] == "Washing machine" and uses.log[-1]["sure"]
+    play(fill, uses=uses, start=20000)
+    assert uses.log[-1]["kind"] == "Unknown"

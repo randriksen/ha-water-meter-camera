@@ -7,9 +7,8 @@ CONF_MODEL = "model"
 CONF_READING = "reading"
 
 CONF_LOG = "log_uses"
-CONF_TOILETS = "toilets"
-CONF_DISHWASHER = "dishwasher"
-CONF_WASHER = "washer_power"
+CONF_PLACES = "places"
+CONF_APPLIANCES = "appliances"
 CONF_FORGET = "forget_times"
 
 LEARN_SECONDS = 40

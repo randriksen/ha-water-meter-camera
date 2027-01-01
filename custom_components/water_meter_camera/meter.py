@@ -11,18 +11,15 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_CAMERA, CONF_DISHWASHER, CONF_FORGET, CONF_LITRES, CONF_LOG, CONF_MODEL, CONF_READING, CONF_TOILETS, CONF_WASHER, DOMAIN
+from .appliances import Appliance
+from .const import CONF_APPLIANCES, CONF_CAMERA, CONF_FORGET, CONF_LITRES, CONF_LOG, CONF_MODEL, CONF_PLACES, CONF_READING, DOMAIN
 from .counter import STILL, Counter
 from .reader import CLEAR, Reader
 from .source import TROUBLE, pictures
-from .uses import WASHER, Uses
-from .washes import Washes
+from .uses import Uses
 
 _LOGGER = logging.getLogger(__name__)
 LOST_AFTER = 30  # seconds without a clear pointer
-ON_STATES = {"on", "running", "run", "in_use", "true", "program_running"}
-ON_WATTS = 5.0
-ON_HOLD = 600  # seconds a machine still counts as on after its power went down, because it pauses between steps
 
 type MeterEntry = ConfigEntry[Meter]
 
@@ -39,9 +36,8 @@ class Meter:
         self.score = 0.0
         self.logging: bool = entry.options.get(CONF_LOG, False)
         self.uses = Uses([])
-        self.washes = Washes()
+        self.appliances: list[Appliance] = []
         self._good = self._told = self._looked = 0.0
-        self._dish_on = 0.0
         self._store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self._log_store: Store[dict] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.uses")
         self._listeners: set[Callable[[], None]] = set()
@@ -60,8 +56,9 @@ class Meter:
         if self.logging:
             o = self.entry.options
             log = await self._log_store.async_load() or {}
-            self.uses = Uses(o.get(CONF_TOILETS, []), log.get("uses"), unit=self.per_turn, forget=o.get(CONF_FORGET, True), day=_day)
-            self.washes = Washes(log.get("washes"))
+            runs = log.get("runs", {})
+            self.appliances = [Appliance(self.hass, a["entity"], a["name"], a["how"], runs.get(a["entity"])) for a in o.get(CONF_APPLIANCES, [])]
+            self.uses = Uses(o.get(CONF_PLACES, []), log.get("uses"), [a.name for a in self.appliances], unit=self.per_turn, forget=o.get(CONF_FORGET, True), day=_day)
 
     def _model_id(self) -> list:
         m = self.entry.data[CONF_MODEL]
@@ -71,7 +68,7 @@ class Meter:
         return {"litres": self.litres, "offset": self.offset, "periods": self.periods, "angle": self.counter.state()["angle"], "model": self._model_id(), "moved": self.reader.moved}
 
     def _log_data(self) -> dict:
-        return {"uses": self.uses.data(), "washes": self.washes.data()}
+        return {"uses": self.uses.data(), "runs": {a.entity: a.runs.data() for a in self.appliances if a.runs}}
 
     async def save(self) -> None:
         await self._store.async_save(self._data())
@@ -83,24 +80,11 @@ class Meter:
         for end in ("", ".uses"):
             await Store(hass, 1, f"{DOMAIN}.{entry_id}{end}").async_remove()
 
-    def _number(self, entity: str | None) -> float | None:
-        try:
-            return float(self.hass.states.get(entity).state) if entity else None
-        except (AttributeError, ValueError):
-            return None
-
-    def _machines_on(self) -> list[str]:
-        on, now = [], time.time()
-        entity = self.entry.options.get(CONF_DISHWASHER)
-        if entity and (state := self.hass.states.get(entity)):
-            watts = self._number(entity)
-            if watts is not None and watts > ON_WATTS or watts is None and state.state.lower() in ON_STATES:
-                self._dish_on = now
-            if self._dish_on and now - self._dish_on < (ON_HOLD if watts is not None else 1):
-                on.append("Dishwasher")
-        if self.washes.running(now):
-            on.append(WASHER)
-        return on
+    def _poll(self) -> None:
+        """Look at the appliances, and save when one has finished a run."""
+        now = time.time()
+        if any([a.poll(now) for a in self.appliances]):
+            self._log_store.async_delay_save(self._log_data, 5)
 
     @property
     def watching(self) -> bool:
@@ -160,8 +144,7 @@ class Meter:
         saved, beat = (self.litres, self.reader.moved), 0
         while True:
             await asyncio.sleep(5)
-            if self.logging and self.washes.power(time.time(), self._number(self.entry.options.get(CONF_WASHER))):
-                self._log_store.async_delay_save(self._log_data, 5)
+            self._poll()
             self.tell()
             beat += 1
             if beat % 12 == 0 and (self.litres, self.reader.moved) != saved:
@@ -175,14 +158,26 @@ class Meter:
         self._good = now
         new = (self.counter.turns - was) * self.per_turn
         self.litres += new
-        if self.logging and self.uses.add(time.time(), self.litres, self._machines_on()):
-            if (use := self.uses.finished) and use["kind"] == WASHER:
-                self.washes.water(use["litres"])
+        if self.logging and self._use():
             self._log_store.async_delay_save(self._log_data, 5)
             self.tell()
         elif new > 0 and now - self._told >= 2:
             self._told = now
             self.tell()
+
+    def _use(self) -> bool:
+        """Give the log the new count. True when a use was finished."""
+        self._poll()
+        now = time.time()
+        on = {a.name: most for a in self.appliances if (most := a.most(now))}
+        own = {a.name: a.litres for a in self.appliances if a.how == "water"}
+        if not self.uses.add(now, self.litres, on, own):
+            return False
+        use = self.uses.finished
+        for a in self.appliances:
+            if a.runs and a.name == use["kind"]:
+                a.runs.water(use["litres"])
+        return True
 
     def _see(self, jpeg: bytes) -> tuple[float, float]:
         seen = self.reader.read(jpeg)

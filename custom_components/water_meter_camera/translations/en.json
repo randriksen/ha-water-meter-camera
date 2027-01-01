@@ -61,17 +61,20 @@
         "data": {
           "litres_per_turn": "Litres for one turn of the fastest pointer",
           "log_uses": "Keep a log that guesses what each use of water was",
-          "toilets": "Names of your toilets",
-          "dishwasher": "Shows when the dishwasher runs",
-          "washer_power": "Power of the washing machine's plug",
+          "places": "Other places that use water",
+          "appliances": "Sensors of things that use water",
           "forget_times": "Forget the time of day for older uses"
         },
         "data_description": {
           "log_uses": "The log can show when people are home and what they do. Tell everyone whose water runs through the meter.",
-          "toilets": "Each gets its own total. Flush each one once, and say which it was under the recent uses.",
-          "dishwasher": "A sensor that is on or running, or the power of its plug.",
+          "places": "Such as each toilet, a bath or a hot tub. Each gets its own total. Use each one once, and say which it was under the recent uses. Shower and Tap are always there.",
+          "appliances": "Anything you have: a dishwasher, a washing machine, a garden valve, a water softener. Choose one sensor for each. It can be the water it has used, its flow, the power of its plug, or something that shows when it runs.",
           "forget_times": "Only the date is kept, once a use is more than an hour old and no longer among the last ten."
         }
+      },
+      "names": {
+        "title": "What are they?",
+        "description": "Give each one a short name, such as Dishwasher. Each gets its own total."
       }
     },
     "error": {
@@ -80,7 +83,7 @@
       "too_slow": "The pointer went round less than twice. Open the tap more.",
       "too_fast": "The pointer turned too fast to follow. Open the tap less.",
       "no_pointer": "No turning pointer could be seen clearly. Try a sharper picture, less reflection, or a steadier flow.",
-      "name_taken": "Two names are the same, or one is already used for something else."
+      "name_taken": "Two names are the same or too alike, or one is already used for something else."
     },
     "progress": {
       "learn": "Watching the meter and looking for the pointer. Keep the water running until it has passed 60 %."
@@ -109,23 +112,14 @@
       "last_use": {
         "name": "Last use"
       },
-      "last_wash": {
-        "name": "Last wash"
+      "last_run": {
+        "name": "{name} last run"
       },
       "use_shower": {
         "name": "Shower"
       },
-      "use_dishwasher": {
-        "name": "Dishwasher"
-      },
-      "use_washing_machine": {
-        "name": "Washing machine"
-      },
       "use_tap": {
         "name": "Tap"
-      },
-      "use_garden_water": {
-        "name": "Garden water"
       },
       "use_several_at_once": {
         "name": "Several at once"

@@ -14,17 +14,18 @@ from homeassistant.components.http.auth import async_sign_path
 from homeassistant.config_entries import ConfigEntryState, ConfigFlow, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.util import slugify
 
+from .appliances import how, suggest_name
 from .const import (
+    CONF_APPLIANCES,
     CONF_CAMERA,
-    CONF_DISHWASHER,
     CONF_FORGET,
     CONF_LITRES,
     CONF_LOG,
     CONF_MODEL,
+    CONF_PLACES,
     CONF_READING,
-    CONF_TOILETS,
-    CONF_WASHER,
     DOMAIN,
     LEARN_SECONDS,
 )
@@ -221,21 +222,46 @@ class Options(_Learns, OptionsFlow):
     async def async_step_settings(self, user_input=None):
         errors = {}
         if user_input is not None:
-            toilets = [*dict.fromkeys(t.strip() for t in user_input.get(CONF_TOILETS, []) if t.strip())]
-            if {t.lower() for t in toilets} & {k.lower() for k in FIXED} or len({t.lower() for t in toilets}) < len(toilets):
-                errors[CONF_TOILETS] = "name_taken"
+            places = [*dict.fromkeys(p.strip() for p in user_input.get(CONF_PLACES, []) if p.strip())]
+            if _clash([*places, *FIXED]):
+                errors[CONF_PLACES] = "name_taken"
             else:
-                litres = user_input.pop(CONF_LITRES)
-                if litres != self.config_entry.data[CONF_LITRES]:
-                    self.hass.config_entries.async_update_entry(self.config_entry, data={**self.config_entry.data, CONF_LITRES: litres})
-                return self.async_create_entry(data={**user_input, CONF_TOILETS: toilets})
-        old = user_input or {**self.config_entry.options, CONF_LITRES: self.config_entry.data[CONF_LITRES]}
+                self._new = {**user_input, CONF_PLACES: places}
+                if user_input.get(CONF_APPLIANCES):
+                    return await self.async_step_names()
+                return self._finish([])
+        old = user_input or {**self.config_entry.options, CONF_LITRES: self.config_entry.data[CONF_LITRES],
+                             CONF_APPLIANCES: [a["entity"] for a in self.config_entry.options.get(CONF_APPLIANCES, [])]}
         schema = vol.Schema({
             vol.Required(CONF_LITRES): LITRES,
             vol.Required(CONF_LOG, default=False): bool,
-            vol.Optional(CONF_TOILETS, default=["Toilet"]): selector.TextSelector(selector.TextSelectorConfig(multiple=True)),
-            vol.Optional(CONF_DISHWASHER): selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor", "sensor", "switch"])),
-            vol.Optional(CONF_WASHER): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="power")),
+            vol.Optional(CONF_PLACES, default=["Toilet"]): selector.TextSelector(selector.TextSelectorConfig(multiple=True)),
+            vol.Optional(CONF_APPLIANCES, default=[]): selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor", "sensor", "switch", "valve"], multiple=True)),
             vol.Required(CONF_FORGET, default=True): bool,
         })
         return self.async_show_form(step_id="settings", data_schema=self.add_suggested_values_to_schema(schema, old), errors=errors)
+
+    async def async_step_names(self, user_input=None):
+        """What to call each appliance. The fields are named after the entities."""
+        entities = [*dict.fromkeys(self._new[CONF_APPLIANCES])]
+        errors = {}
+        if user_input is not None:
+            names = {e: user_input[e].strip() for e in entities}
+            if not _clash([*names.values(), *self._new[CONF_PLACES], *FIXED]):
+                return self._finish([{"entity": e, "name": names[e], "how": how(self.hass.states.get(e), e)} for e in entities])
+            errors["base"] = "name_taken"
+        old = {a["entity"]: a["name"] for a in self.config_entry.options.get(CONF_APPLIANCES, [])}
+        schema = vol.Schema({vol.Required(e): str for e in entities})
+        suggested = user_input or {e: old.get(e) or suggest_name(self.hass, e) for e in entities}
+        return self.async_show_form(step_id="names", data_schema=self.add_suggested_values_to_schema(schema, suggested), errors=errors)
+
+    def _finish(self, appliances: list[dict]):
+        litres = self._new.pop(CONF_LITRES)
+        if litres != self.config_entry.data[CONF_LITRES]:
+            self.hass.config_entries.async_update_entry(self.config_entry, data={**self.config_entry.data, CONF_LITRES: litres})
+        return self.async_create_entry(data={**self._new, CONF_APPLIANCES: appliances})
+
+
+def _clash(names: list[str]) -> bool:
+    """True when a name is empty, or two would get the same total."""
+    return not all(names) or len({slugify(n) for n in names}) < len(names)
