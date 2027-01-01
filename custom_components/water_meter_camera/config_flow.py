@@ -1,0 +1,241 @@
+"""Choose the camera, run the tap, and let the pointer be found."""
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+import logging
+import time
+
+from aiohttp import web
+import voluptuous as vol
+
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
+from homeassistant.config_entries import ConfigEntryState, ConfigFlow, OptionsFlow
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector
+
+from .const import (
+    CONF_CAMERA,
+    CONF_DISHWASHER,
+    CONF_FORGET,
+    CONF_LITRES,
+    CONF_LOG,
+    CONF_MODEL,
+    CONF_READING,
+    CONF_TOILETS,
+    CONF_WASHER,
+    DOMAIN,
+    LEARN_SECONDS,
+)
+from .reader import MAX_PICTURES, LearnError, learn, learn_light, picture
+from .source import TROUBLE, pictures
+from .uses import FIXED
+
+_LOGGER = logging.getLogger(__name__)
+PREVIEWS = f"{DOMAIN}_previews"
+SPACING = LEARN_SECONDS / MAX_PICTURES
+
+LITRES = vol.All(selector.NumberSelector(selector.NumberSelectorConfig(min=0.01, max=1000, step="any", mode=selector.NumberSelectorMode.BOX, unit_of_measurement="L")), vol.Coerce(float), vol.Range(min=0.01))
+READING = selector.NumberSelector(selector.NumberSelectorConfig(min=0, max=9999999, step="any", mode=selector.NumberSelectorMode.BOX, unit_of_measurement="m³"))
+
+
+class Preview(HomeAssistantView):
+    """Shows what was found, only while the setup is open and only with a signed address."""
+
+    url = f"/api/{DOMAIN}/preview/{{flow_id}}"
+    name = f"api:{DOMAIN}:preview"
+
+    async def get(self, request: web.Request, flow_id: str) -> web.Response:
+        jpeg = request.app["hass"].data.get(PREVIEWS, {}).get(flow_id)
+        if jpeg is None:
+            raise web.HTTPNotFound
+        return web.Response(body=jpeg, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class _Learns:
+    """The steps that both the setup and the settings use."""
+
+    _task: asyncio.Task | None = None
+    _error: str | None = None
+    _model: dict | None = None
+    _how: dict
+    _light = False
+
+    async def _collect(self, jpegs: list[bytes]) -> None:
+        raise NotImplementedError
+
+    async def _work(self) -> None:
+        """Watch for a while, then look for the pointer."""
+        jpegs: list[bytes] = []
+
+        async def count() -> None:
+            for i in range(LEARN_SECONDS):
+                self.async_update_progress(0.6 * i / LEARN_SECONDS)
+                await asyncio.sleep(1)
+
+        bar = self.hass.async_create_task(count())
+        try:
+            async with asyncio.timeout(LEARN_SECONDS):
+                await self._collect(jpegs)
+        except TimeoutError:
+            pass
+        except TROUBLE as err:
+            _LOGGER.warning("The camera gave no video (%s)", type(err).__name__)
+        finally:
+            bar.cancel()
+        loop = self.hass.loop
+
+        def step(part: float) -> None:
+            loop.call_soon_threadsafe(self.async_update_progress, 0.6 + 0.4 * part)
+
+        if self._light:
+            self._model, self._how = await self.hass.async_add_executor_job(learn_light, self._model, jpegs)
+        else:
+            self._model, self._how = await self.hass.async_add_executor_job(learn, jpegs, step)
+        shown = await self.hass.async_add_executor_job(picture, self._model, jpegs[-1])
+        if PREVIEWS not in self.hass.data:
+            self.hass.data[PREVIEWS] = {}
+            self.hass.http.register_view(Preview)
+        self.hass.data[PREVIEWS][self.flow_id] = shown
+
+    async def async_step_learn(self, user_input=None):
+        if self._task is None:
+            self._task = self.hass.async_create_task(self._work())
+        if not self._task.done():
+            return self.async_show_progress(step_id="learn", progress_action="learn", progress_task=self._task)
+        task, self._task = self._task, None
+        try:
+            task.result()
+        except LearnError as err:
+            self._error = str(err)
+            return self.async_show_progress_done(next_step_id="water")
+        return self.async_show_progress_done(next_step_id="confirm")
+
+    async def async_step_water(self, user_input=None):
+        """Ask for the tap to be opened."""
+        if user_input is not None:
+            return await self.async_step_learn()
+        errors = {"base": self._error} if self._error else {}
+        self._error = None
+        return self.async_show_form(step_id="water", data_schema=vol.Schema({}), errors=errors, description_placeholders={"seconds": str(LEARN_SECONDS)})
+
+    def _found(self) -> dict[str, str]:
+        address = async_sign_path(self.hass, f"/api/{DOMAIN}/preview/{self.flow_id}", timedelta(minutes=30))
+        return {"picture": address, "turns": f"{self._how['turns']:.1f}", "score": f"{self._how['score'] * 100:.0f}"}
+
+    @callback
+    def async_remove(self) -> None:
+        if self._task:
+            self._task.cancel()
+        self.hass.data.get(PREVIEWS, {}).pop(self.flow_id, None)
+
+
+class Flow(_Learns, ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    def __init__(self) -> None:
+        self._data: dict = {}
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry) -> OptionsFlow:
+        return Options()
+
+    async def _collect(self, jpegs: list[bytes]) -> None:
+        last = 0.0
+        async for jpeg in pictures(self.hass, self._data[CONF_CAMERA]):
+            if (now := time.monotonic()) - last >= SPACING:
+                last = now
+                jpegs.append(jpeg)
+
+    async def async_step_user(self, user_input=None):
+        if user_input is not None:
+            self._data = user_input
+            return await self.async_step_water()
+        schema = vol.Schema({
+            vol.Required(CONF_CAMERA): selector.EntitySelector(selector.EntitySelectorConfig(domain="camera")),
+            vol.Required(CONF_LITRES, default=1): LITRES,
+        })
+        return self.async_show_form(step_id="user", data_schema=schema)
+
+    async def async_step_confirm(self, user_input=None):
+        if user_input is not None:
+            if user_input.get("again"):
+                return await self.async_step_water()
+            data = {**self._data, CONF_MODEL: self._model}
+            if (reading := user_input.get(CONF_READING)) is not None:
+                data[CONF_READING] = reading
+            return self.async_create_entry(title="Water meter", data=data)
+        schema = vol.Schema({vol.Optional(CONF_READING): READING, vol.Optional("again", default=False): bool})
+        return self.async_show_form(step_id="confirm", data_schema=schema, description_placeholders=self._found())
+
+
+class Options(_Learns, OptionsFlow):
+    async def _collect(self, jpegs: list[bytes]) -> None:
+        """Take the pictures the counter is already getting."""
+        last = 0.0
+
+        @callback
+        def take(jpeg: bytes) -> None:
+            nonlocal last
+            if (now := time.monotonic()) - last >= SPACING:
+                last = now
+                jpegs.append(jpeg)
+
+        stop = self.config_entry.runtime_data.record(take)
+        try:
+            await asyncio.sleep(LEARN_SECONDS + 1)
+        finally:
+            stop()
+
+    async def async_step_init(self, user_input=None):
+        return self.async_show_menu(step_id="init", menu_options=["settings", "light", "again"])
+
+    async def async_step_again(self, user_input=None):
+        return await self._start(light=False)
+
+    async def async_step_light(self, user_input=None):
+        return await self._start(light=True)
+
+    def _here(self) -> dict:
+        """The model, where the camera sees the pointer now."""
+        model = self.config_entry.data[CONF_MODEL]
+        return {**model, "center": [round(c + m, 1) for c, m in zip(model["center"], self.config_entry.runtime_data.reader.moved)]}
+
+    async def _start(self, light: bool):
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_running")
+        self._light, self._model = light, self._here()
+        return await self.async_step_water()
+
+    async def async_step_confirm(self, user_input=None):
+        if user_input is not None:
+            if user_input.get("again"):
+                self._model = self._here()
+                return await self.async_step_water()
+            self.hass.config_entries.async_update_entry(self.config_entry, data={**self.config_entry.data, CONF_MODEL: self._model})
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(step_id="confirm", data_schema=vol.Schema({vol.Optional("again", default=False): bool}), description_placeholders=self._found())
+
+    async def async_step_settings(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            toilets = [*dict.fromkeys(t.strip() for t in user_input.get(CONF_TOILETS, []) if t.strip())]
+            if {t.lower() for t in toilets} & {k.lower() for k in FIXED} or len({t.lower() for t in toilets}) < len(toilets):
+                errors[CONF_TOILETS] = "name_taken"
+            else:
+                litres = user_input.pop(CONF_LITRES)
+                if litres != self.config_entry.data[CONF_LITRES]:
+                    self.hass.config_entries.async_update_entry(self.config_entry, data={**self.config_entry.data, CONF_LITRES: litres})
+                return self.async_create_entry(data={**user_input, CONF_TOILETS: toilets})
+        old = user_input or {**self.config_entry.options, CONF_LITRES: self.config_entry.data[CONF_LITRES]}
+        schema = vol.Schema({
+            vol.Required(CONF_LITRES): LITRES,
+            vol.Required(CONF_LOG, default=False): bool,
+            vol.Optional(CONF_TOILETS, default=["Toilet"]): selector.TextSelector(selector.TextSelectorConfig(multiple=True)),
+            vol.Optional(CONF_DISHWASHER): selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor", "sensor", "switch"])),
+            vol.Optional(CONF_WASHER): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="power")),
+            vol.Required(CONF_FORGET, default=True): bool,
+        })
+        return self.async_show_form(step_id="settings", data_schema=self.add_suggested_values_to_schema(schema, old), errors=errors)

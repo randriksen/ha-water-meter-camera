@@ -1,0 +1,14 @@
+{
+  "domain": "water_meter_camera",
+  "name": "Water Meter Camera",
+  "after_dependencies": ["mjpeg"],
+  "codeowners": ["@randriksen"],
+  "config_flow": true,
+  "dependencies": ["camera", "http"],
+  "documentation": "https://github.com/randriksen/ha-water-meter-camera",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/randriksen/ha-water-meter-camera/issues",
+  "requirements": ["numpy", "Pillow"],
+  "version": "0.1.0"
+}
