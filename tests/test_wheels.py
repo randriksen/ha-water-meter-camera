@@ -36,7 +36,7 @@ class Watch:
                 m3 = new[0] * self.wheels.step
                 self.litres += self.reading.turned(m3, new[1]) if new[1] is not None else self.reading.shows(m3, self.wheels.step, self.litres)
             else:
-                self.wheels.adjust(self.reading.value(self.litres) if self.reading.exact else None)
+                self.wheels.adjust(self.reading.value(self.litres) if self.reading.exact else None, self.litres)
 
     def offline(self, litres, hours):
         self.turns += litres / self.meter.per_turn
@@ -132,8 +132,8 @@ def test_hidden_decimals_are_used_when_the_glare_goes_away_and_left_when_it_come
     assert -101 * watch.wheels.step * 10 <= watch.wrong <= 5
     assert watch.litres > 480 + 100
     meter.hide = 3
-    watch.run(0, 480)
-    assert watch.wheels.clear[5:] == [False] * 3 and watch.wheels.step == 1 and watch.wheels.shown == 3851
+    watch.run(150, 480)  # to 3852.08
+    assert watch.wheels.clear[5:] == [False] * 3 and watch.wheels.step == 1 and watch.wheels.shown == 3852
 
 
 def test_hidden_decimals_are_not_used_when_the_count_is_rough():
@@ -144,3 +144,16 @@ def test_hidden_decimals_are_not_used_when_the_count_is_rough():
     watch.wheels.shown = 3851
     watch.run(200, 60)
     assert watch.wheels.clear[5:] == [False] * 3
+
+
+def test_a_wheel_that_turns_slowly_is_not_taken_for_glare():
+    """On some meters the last wheel needs 200 litres to turn, and that can take all night."""
+    watch = Watch(FakeMeter(number="03851", roll=200), step=1.0)
+    watch.turns = 700
+    watch.run(150, 20)
+    watch.run(20, 400)
+    assert watch.wheels.clear[4] and watch.wheels.shown == 3851
+    watch.run(160, 60)
+    assert watch.wheels.clear[4] and watch.wheels.shown == 3852
+    assert -40 < watch.wrong < 40
+    assert watch.litres == pytest.approx(330)

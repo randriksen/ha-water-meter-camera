@@ -131,12 +131,14 @@ its own count when it is back, and adds the water that was missed to **Used**,
 
 - **At first it is right to the last wheel it can read.** With whole cubic metres
   only, it adds what must have run at the very least. The rest comes the next time
-  that wheel turns, and then it is right to within a few litres.
+  that wheel turns, and then it is right to within a few litres. On meters where the
+  last wheel turns slowly, it can be some tens of litres off.
 - **It reads the wheels that it can.** Glare on some of them is fine, but the more of
   the last ones it can read, the better.
 - **Wheels that are hidden now can be used later.** Type a `?` for each of the last ones
   the camera can't see. When the glare is gone, it starts to use such a wheel after it has shown
-  the right number three times. It stops again if the wheel is hidden. `wheels_read` on
+  the right number three times. It stops again if the wheel stays hidden while half a turn
+  to the next number runs. `wheels_read` on
   *Meter* shows which ones it reads, as in `xxxxx---`. A wheel for single litres
   turns all the time, and is only used if it could be read from the start.
 - **Red wheels can be hard to read in the dark.** Red often looks pale in infrared light, so the
@@ -235,8 +237,9 @@ from that meter and nine made-up ones, including light and dark pointers, glare 
 blur. Other real meters may show things nobody has thought of.
 
 The reading of the number wheels is newer still. On pictures from that meter it found
-and read all five wheels, but it has not seen a wheel turn there. Turning wheels and
-time offline have only been tested on made-up meters.
+and read all five wheels. The last one took more than 100 litres to turn to the next
+number, and replayed pictures of one such turn are read right. Time offline has only been
+tested on made-up meters.
 
 ## Similar projects
 

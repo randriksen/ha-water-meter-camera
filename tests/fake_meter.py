@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 
 class FakeMeter:
-    def __init__(self, size=(640, 480), center=(400, 300), radius=50, dial=(235, 235, 230), disc=None, pointer=(200, 20, 20), others=True, number=None, decimals=0, per_turn=1.0, hide=0,
+    def __init__(self, size=(640, 480), center=(400, 300), radius=50, dial=(235, 235, 230), disc=None, pointer=(200, 20, 20), others=True, number=None, decimals=0, per_turn=1.0, hide=0, roll=1.0,
                  wheel=True, clock=True, noise=3.0, blur=0.8, way=1, grey=False, glare=False, quality=75, seed=1) -> None:
         self.__dict__.update(locals())
         self._rnd = random.Random(seed)
@@ -26,13 +26,13 @@ class FakeMeter:
 
     def _wheels(self, im, d, x, y, wide, turns) -> None:
         """A row of number wheels. The last one turns all the time, each other one while the one after it goes from 9 to 0.
-        Without decimals there are smaller wheels that the camera can not see, down to a litre."""
+        Without decimals there are smaller wheels that the camera can not see, and the last one takes roll litres to turn."""
         count, v = len(self.number), self.value(turns) * 10**self.decimals
         tall = wide * 1.45
         for i in range(count):
             unit = 10 ** (count - 1 - i)
             whole, part = divmod(v / unit, 1)
-            roll = part if unit == 1 and self.decimals else max(0.0, 1 - (1 - part) * unit / (1 if self.decimals else 0.001))
+            roll = part if unit == 1 and self.decimals else max(0.0, 1 - (1 - part) * unit / (1 if self.decimals else self.roll / 1000))
             cell = Image.new("RGB", (int(wide * 0.94), int(tall)), (150, 30, 30) if i >= count - self.decimals else (20, 20, 20))
             c = ImageDraw.Draw(cell)
             for k in (0, 1):

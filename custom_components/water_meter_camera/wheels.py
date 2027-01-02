@@ -21,6 +21,7 @@ LOOKS = 5  # looks in a row before a number is believed
 AGREE = 3  # different numbers a hidden wheel must show just when the count says so, before it is used
 EXACT = 0.003  # cubic metres that the count can be wrong then
 BLIND = 150  # looks in a row without sense, before a wheel is taken out of use
+TURNING = 0.5  # of a step must run meanwhile too. A wheel can take a fifth of a step to turn, which is hours when little water runs
 
 
 SHARE = 0.86  # of the height is the number itself
@@ -250,7 +251,7 @@ class Wheels:
         self._measure()
         self.shown: int = data.get("shown", int(model["number"][: self._last + 1]))
         self._agreed: dict[int, set[int]] = {}
-        self._blind = 0
+        self._blind, self._blind_from = 0, 0.0  # looks without sense, and the count when they began
         self._certain: bool = data.get("certain", True)
         self._own = {int(k): np.array(v, float).reshape(TALL, BROAD) / 100 for k, v in data.get("own", {}).items()}
         self._points: np.ndarray | None = None
@@ -311,6 +312,8 @@ class Wheels:
         """Call after look(), with the count and the most cubic metres the meter can show. Returns the new number, and the count when the wheel turned if that was seen."""
         seen = self._read(floor(most / self.step + 1e-9))
         if seen is None:
+            if not self._blind:
+                self._blind_from = litres
             self._blind += 1
             return None
         self._blind = 0
@@ -347,9 +350,9 @@ class Wheels:
                 self._own[d] = _patch(self._drawn_cells[i, d])
                 return  # the other lists belong to the old set
 
-    def adjust(self, m3: float | None) -> bool:
+    def adjust(self, m3: float | None, litres: float) -> bool:
         """Start to use wheels that have become visible, and stop using those that have been hidden. m3: what the meter shows, only when that is known to the litre. Call after check()."""
-        if self._blind >= BLIND:
+        if self._blind >= BLIND and litres - self._blind_from >= TURNING * self.step * 1000:
             self._blind = 0
             best = self._points.max(1)
             worst = min((i for i, c in enumerate(self.clear) if c), key=lambda i: best[i])

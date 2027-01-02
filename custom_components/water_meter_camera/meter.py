@@ -234,7 +234,7 @@ class Meter:
         self._fresh = False
         new = self.wheels.check(self.litres, self.reading_.most(self.litres, self.wheels.step))
         if new is None:
-            if self.wheels.adjust(self.reading if self.reading_.exact else None):
+            if self.wheels.adjust(self.reading if self.reading_.exact else None, self.litres):
                 self._wheel_store.async_delay_save(self._wheel_data, 1)
             return
         number, turned = new
